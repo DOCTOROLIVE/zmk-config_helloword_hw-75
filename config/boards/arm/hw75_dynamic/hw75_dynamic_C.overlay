@@ -4,83 +4,70 @@
  */
 
 /*
- * HINK-E029A01 (296x128) 专用墨水屏波形配置。
+ * HINK-E029A01 (296x128) 专用墨水屏配置。
  *
- * 全刷：依据 HINK-E029A01 datasheet，LUT / VCOM / border 波形随屏出厂
- * 烧录于控制器片内 OTP（"Waveform stored in On-chip OTP"），故 full 不
- * 提供自定义 lut，刷新时由 ssd16xx 驱动置位 LOAD_LUT 从 OTP 加载本屏出厂
- * 波形，保证与本屏出厂波形匹配（B 版本为原配屏调校的自定义全刷 LUT 不一定
- * 适用本屏）。注：“刷入图片无变化”的真正根因是 BUSY 极性接反，见下方修正。
+ * 本屏驱动 IC 为 SSD1608（IL3820 兼容），时序与 base dts 默认的 SSD1675A
+ * 不同。参考实测可用的 GxEPD2_290 驱动（GDEH029A1 / 排线标 A01，同规格
+ * 296x128，天气墨水屏项目 weather-ink-screen 即用此驱动）：
+ *   - 不走片内 OTP 波形加载，而是直接写 30 字节自定义 LUT（命令 0x32）；
+ *   - 升压软启动 0x0C = D7/D6/9D（非 SSD1675A 的 POR 默认 CF/CE/8D）；
+ *   - VCOM 0x2C = 0xA8、dummy-line 0x3A = 0x1A、gate-time 0x3B = 0x08；
+ *   - 不设 gdv/sdv/border-waveform，沿用控制器默认；
+ *   - 刷新 0x22：全刷 0xC4、局刷 0x04。
+ * 给 full/partial 提供 LUT 后，ssd16xx 驱动走 load_lut 分支，绕开 SSD1675A
+ * 专有的 OTP 加载序列（开时钟→写温度寄存器 0x1A→关时钟）——该序列在
+ * SSD1608 上会使 BUSY 拉低后无法恢复，busy_wait 死等导致刷屏卡死。
  *
- * 局刷：本驱动 ssd1675a quirks 的 ctrl2_full == ctrl2_partial（均为
- * TO_PATTERN，无 MODE2），全刷 / 局刷的区别完全取决于 LUT 波形。若 partial
- * 也省略 lut 会加载 OTP 全刷波形而退化为整屏全刷，故 partial 复用 B 版本
- * 的差分 LUT，保留仅驱动变化像素的快速局刷。
+ * BUSY 极性：HINK-E029A01 规格书 Note 6-4 标明低电平=忙、空闲=高，故先按
+ * “空闲高”采用 GPIO_ACTIVE_LOW。若仍无反应，再改 GPIO_ACTIVE_HIGH 试
+ * （GxEPD2_290 按高电平=忙处理，与规格书相反，最终以实测空闲电平为准）。
  *
- * 电压 / 时序沿用默认配置；应用层逻辑不变。
+ * 296x128 几何下 ssd1675a quirks（X=8bit 页地址 / Y=16bit 门地址、GEN1
+ * ctrl2 TO_PATTERN）与 SSD1608 寄存器兼容，故 compatible 沿用不变。
+ * 本文件仅作用于 @C 目标，A/B 版本固件不受影响。
  */
 
 &ssd16xx {
-	/*
-	 * 根因修正：HINK-E029A01 的驱动 IC 实为 SSD1608（见原厂规格书机械图
-	 * "DRIVE IC: SSD1608"），其 BUSY 为低电平有效（低=忙、高=空闲，规格书
-	 * Note 6-4），与 base dts 默认的 GPIO_ACTIVE_HIGH（SSD1675A 约定）相反。
-	 * 原配置下 ssd16xx_busy_wait 在空闲(BUSY=高)时死等低电平，controller_init
-	 * 第一条命令即卡死 → 屏幕从不刷新（上位机写入无反应、RGB 卡更新中、USB 超时）。
-	 * 此处改为 ACTIVE_LOW 修正极性。296x128 几何下 ssd1675a quirks
-	 * （X=8bit 页地址 / Y=16bit 门地址、GEN1 ctrl2）与 SSD1608 寄存器兼容，
-	 * 故 compatible 沿用不变，仅修正 BUSY 极性。
-	 */
+	/* BUSY 低电平有效（空闲高）；若不行再改 GPIO_ACTIVE_HIGH */
 	busy-gpios = <&gpioc 1 GPIO_ACTIVE_LOW>;
 
+	/* 升压软启动：与 GxEPD2_290 一致（SSD1608 实测可用值） */
+	softstart = [d7 d6 9d];
+
 	full {
-		/* VGH = 19V */
-		gdv = [15];
+		/* 删除 SSD1675A 专有电压/边框波形，沿用 SSD1608 默认 */
+		/delete-property/ gdv;
+		/delete-property/ sdv;
+		/delete-property/ border-waveform;
 
-		/* VSH1 = 15V, VSH2 = 5V, VSL = -15V */
-		sdv = [41 a8 32];
+		/* VCOM = 0xA8 */
+		vcom = <0xa8>;
 
-		/* VDB = LUT3 */
-		border-waveform = <0x03>;
+		/* 4 dummy lines per gate、2us per line */
+		dummy-line = <0x1a>;
+		gate-line-width = <0x08>;
 
-		/* 128x296, 50Hz */
-		dummy-line = <0x30>;
-		gate-line-width = <0x0a>;
-
-		/* 不提供 lut：全刷从片内 OTP 加载本屏出厂波形 */
+		/* 全刷 LUT：GxEPD2_290 LUTDefault_full（30 字节，不含 0x32 命令字节） */
+		lut = [
+			50 AA 55 AA 11 00 00 00 00 00
+			00 00 00 00 00 00 00 00 00 00
+			FF FF 1F 00 00 00 00 00 00 00
+		];
 	};
 
 	partial {
-		/* VGH = 19V */
-		gdv = [15];
+		/* VCOM = 0xA8 */
+		vcom = <0xa8>;
 
-		/* VSH1 = 15V, VSH2 = 5V, VSL = -15V */
-		sdv = [41 a8 32];
+		/* 4 dummy lines per gate、2us per line */
+		dummy-line = <0x1a>;
+		gate-line-width = <0x08>;
 
-		/* VDB = LUT1 */
-		border-waveform = <0x01>;
-
-		/* 128x296, 50Hz */
-		dummy-line = <0x30>;
-		gate-line-width = <0x0a>;
-
-		/* 复用 B 版本差分局刷 LUT：仅驱动变化像素，保留快速局刷 */
+		/* 局刷 LUT：GxEPD2_290 LUTDefault_part（30 字节） */
 		lut = [
-			40 00 00 00 00 00 00 00 00 00
-			80 00 00 00 00 00 00 00 00 00
-			40 00 00 00 00 00 00 00 00 00
-			80 00 00 00 00 00 00 00 00 00
+			10 18 18 08 18 18 08 00 00 00
 			00 00 00 00 00 00 00 00 00 00
-			1A 00 00 00 00
-			00 00 00 00 00
-			00 00 00 00 00
-			00 00 00 00 00
-			00 00 00 00 00
-			00 00 00 00 00
-			00 00 00 00 00
-			00 00 00 00 00
-			00 00 00 00 00
-			00 00 00 00 00
+			13 14 44 12 00 00 00 00 00 00
 		];
 	};
 };
