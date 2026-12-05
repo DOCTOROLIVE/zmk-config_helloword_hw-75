@@ -10,26 +10,47 @@
  * 不同。参考实测可用的 GxEPD2_290 驱动（GDEH029A1 / 排线标 A01，同规格
  * 296x128，天气墨水屏项目 weather-ink-screen 即用此驱动）：
  *   - 不走片内 OTP 波形加载，而是直接写 30 字节自定义 LUT（命令 0x32）；
- *   - 升压软启动 0x0C = D7/D6/9D（非 SSD1675A 的 POR 默认 CF/CE/8D）；
- *   - VCOM 0x2C = 0xA8、dummy-line 0x3A = 0x1A、gate-time 0x3B = 0x08；
+ *   - 升压软启动 0x0C = D7/D6/9D（规格书 p12 的 POR 默认是 CF/CE/8D）；
+ *   - VCOM 0x2C = 0xA8、dummy-line 0x3A = 0x1A；
+ *   - gate-time 0x3B 保留 POR 的 0x08（不写该属性，原因见下方【关键】）；
  *   - 不设 gdv/sdv/border-waveform，沿用控制器默认；
- *   - 刷新 0x22：全刷 0xC4、局刷 0x04。
+ *   - 刷新 0x22 由驱动合成：全刷/局刷均为 0xC7（ENABLE_CLK|ENABLE_ANALOG|
+ *     TO_PATTERN|DISABLE_ANALOG|DISABLE_CLK），与 Waveshare epd2in9 一致。
  * 给 full/partial 提供 LUT 后，ssd16xx 驱动走 load_lut 分支，绕开 SSD1675A
- * 专有的 OTP 加载序列（开时钟→写温度寄存器 0x1A→关时钟）——该序列在
- * SSD1608 上会使 BUSY 拉低后无法恢复，busy_wait 死等导致刷屏卡死。
+ * 专有的 OTP 加载序列（开时钟→写温度寄存器 0x1A→关时钟），改用与本屏
+ * 同族（SSD1608 / 296x128）实测可用的波形，避免出厂波形批次差异。
  *
- * BUSY 极性：改按 GxEPD2_290 实测约定（高电平=忙、空闲=低）采用
- * GPIO_ACTIVE_HIGH。规格书 Note 6-4 虽标称空闲=高，但实测可用的参考驱动
- * 按空闲=低处理，故以参考驱动为准；若仍无反应再翻回 GPIO_ACTIVE_LOW。
+ * BUSY 极性：HINK-E029A01 规格书 Note 6-4 明确“低=忙、空闲=高”，故用
+ * GPIO_ACTIVE_LOW。注意 base dts 默认 GPIO_ACTIVE_HIGH 是给原装屏（空闲=低）
+ * 用的，A/B 沿用且正常；C 屏极性相反，必须覆盖为 ACTIVE_LOW，否则 busy_wait
+ * 会把空闲高电平当成忙，在第一条命令处死等（无超时）→ 屏幕完全无反应。
+ * GxEPD2_290 的 busy_level=HIGH 针对 GDEH029A1（空闲=低），不适用本屏。
  *
  * 296x128 几何下 ssd1675a quirks（X=8bit 页地址 / Y=16bit 门地址、GEN1
  * ctrl2 TO_PATTERN）与 SSD1608 寄存器兼容，故 compatible 沿用不变。
+ * 规格书 p16 也印证：0x44 的 X 地址为 1 字节（A[4:0]/B[4:0]）、0x45 的
+ * Y 地址为 2 字节（A[8:0]/B[8:0]），与 ssd1675a quirks 完全一致。
+ *
+ * 【关键】gate-line-width 必须删除，不能写值：
+ * ssd16xx.c 的 set_profile 存在笔误，写 0x3B 时传的是
+ * override_gate_line_width（bool，恒为 1）而非 gate_line_width，
+ * 因此 overlay 里无论写 0x08 还是别的值，芯片实际收到的都是 0x01。
+ * 规格书 p15 明确 0x3B 的 POR = 8h（GxEPD2/Waveshare 同样用 0x08，
+ * 约 2us/gate line）。删掉该属性后控制器保留 POR 的 8h，每行驱动时间
+ * 才正常；若被写成 1h，每行仅 0.25us，整帧波形快约 8 倍，电泳粒子
+ * 来不及翻转，表现为“屏幕完全无变化”。这也是此前 OTP 方案与自定义
+ * LUT 方案、两种 BUSY 极性全部失败的共同原因。
+ * 删除属性即可绕开，无需修改共享驱动，A/B 输出不受影响。
+ *
+ * 另规格书 p12~p16 的命令表中没有 0x03(GDV)、0x04(SDV)、0x18、0x26，
+ * 故 full 节点删除 gdv/sdv；LUT 为 30 字节（240 bits），与下方一致。
+ *
  * 本文件仅作用于 @C 目标，A/B 版本固件不受影响。
  */
 
 &ssd16xx {
-	/* BUSY 高电平有效（空闲低），与 GxEPD2_290 一致 */
-	busy-gpios = <&gpioc 1 GPIO_ACTIVE_HIGH>;
+	/* BUSY 低电平有效（空闲高），依 HINK-E029A01 规格书 Note 6-4 */
+	busy-gpios = <&gpioc 1 GPIO_ACTIVE_LOW>;
 
 	/* 升压软启动：与 GxEPD2_290 一致（SSD1608 实测可用值） */
 	softstart = [d7 d6 9d];
@@ -43,9 +64,11 @@
 		/* VCOM = 0xA8 */
 		vcom = <0xa8>;
 
-		/* 4 dummy lines per gate、2us per line */
+		/* dummy line period = 0x1A（规格书 p15 POR 值，4 dummy lines per gate） */
 		dummy-line = <0x1a>;
-		gate-line-width = <0x08>;
+
+		/* 删除后保留 0x3B 的 POR = 8h（2us/gate line），详见文件头说明 */
+		/delete-property/ gate-line-width;
 
 		/* 全刷 LUT：GxEPD2_290 LUTDefault_full（30 字节，不含 0x32 命令字节） */
 		lut = [
@@ -59,9 +82,10 @@
 		/* VCOM = 0xA8 */
 		vcom = <0xa8>;
 
-		/* 4 dummy lines per gate、2us per line */
+		/* dummy line period = 0x1A（规格书 p15 POR 值，4 dummy lines per gate） */
 		dummy-line = <0x1a>;
-		gate-line-width = <0x08>;
+
+		/* 不声明 gate-line-width，保留 0x3B 的 POR = 8h，详见文件头说明 */
 
 		/* 局刷 LUT：GxEPD2_290 LUTDefault_part（30 字节） */
 		lut = [
