@@ -17,6 +17,7 @@ jobs:
         include:
           - { board: hw75_dynamic@A,    keymap: hw75_dynamic.keymap   }
           - { board: hw75_dynamic@B,    keymap: hw75_dynamic.keymap   }
+          - { board: hw75_dynamic@C,    keymap: hw75_dynamic.keymap   }
 
     steps:
       - name: Prepare variables

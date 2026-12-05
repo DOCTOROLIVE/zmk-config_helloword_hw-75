@@ -1,0 +1,74 @@
+/*
+ * Copyright (c) 2023 XiNGRZ
+ * SPDX-License-Identifier: MIT
+ */
+
+/*
+ * HINK-E029A01 (296x128) 专用墨水屏波形配置。
+ *
+ * 全刷：依据 HINK-E029A01 datasheet，LUT / VCOM / border 波形随屏出厂
+ * 烧录于控制器片内 OTP（"Waveform stored in On-chip OTP"），故 full 不
+ * 提供自定义 lut，刷新时由 ssd16xx 驱动置位 LOAD_LUT 从 OTP 加载本屏出厂
+ * 波形，避免 B 版本为原配屏调校的自定义全刷 LUT 与本屏波形不匹配而出现
+ * “刷入图片无变化”的问题。
+ *
+ * 局刷：本驱动 ssd1675a quirks 的 ctrl2_full == ctrl2_partial（均为
+ * TO_PATTERN，无 MODE2），全刷 / 局刷的区别完全取决于 LUT 波形。若 partial
+ * 也省略 lut 会加载 OTP 全刷波形而退化为整屏全刷，故 partial 复用 B 版本
+ * 的差分 LUT，保留仅驱动变化像素的快速局刷。
+ *
+ * 电压 / 时序沿用默认配置；应用层逻辑不变。
+ */
+
+&ssd16xx {
+	full {
+		/* VGH = 19V */
+		gdv = [15];
+
+		/* VSH1 = 15V, VSH2 = 5V, VSL = -15V */
+		sdv = [41 a8 32];
+
+		/* VDB = LUT3 */
+		border-waveform = <0x03>;
+
+		/* 128x296, 50Hz */
+		dummy-line = <0x30>;
+		gate-line-width = <0x0a>;
+
+		/* 不提供 lut：全刷从片内 OTP 加载本屏出厂波形 */
+	};
+
+	partial {
+		/* VGH = 19V */
+		gdv = [15];
+
+		/* VSH1 = 15V, VSH2 = 5V, VSL = -15V */
+		sdv = [41 a8 32];
+
+		/* VDB = LUT1 */
+		border-waveform = <0x01>;
+
+		/* 128x296, 50Hz */
+		dummy-line = <0x30>;
+		gate-line-width = <0x0a>;
+
+		/* 复用 B 版本差分局刷 LUT：仅驱动变化像素，保留快速局刷 */
+		lut = [
+			40 00 00 00 00 00 00 00 00 00
+			80 00 00 00 00 00 00 00 00 00
+			40 00 00 00 00 00 00 00 00 00
+			80 00 00 00 00 00 00 00 00 00
+			00 00 00 00 00 00 00 00 00 00
+			1A 00 00 00 00
+			00 00 00 00 00
+			00 00 00 00 00
+			00 00 00 00 00
+			00 00 00 00 00
+			00 00 00 00 00
+			00 00 00 00 00
+			00 00 00 00 00
+			00 00 00 00 00
+			00 00 00 00 00
+		];
+	};
+};
