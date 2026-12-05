@@ -19,13 +19,23 @@ LOG_MODULE_DECLARE(zmk, CONFIG_ZMK_LOG_LEVEL);
 static int on_keymap_binding_pressed(struct zmk_behavior_binding *binding,
 				     struct zmk_behavior_binding_event event)
 {
+#ifdef CONFIG_HW75_HID_MOUSE
 	return hid_mouse_wheel_report(binding->param1, true);
+#else
+	/* C 调试版临时关闭鼠标 HID，滚轮置为空操作，避免链接未定义符号 */
+	return 0;
+#endif
 }
 
 static int on_keymap_binding_released(struct zmk_behavior_binding *binding,
 				      struct zmk_behavior_binding_event event)
 {
+#ifdef CONFIG_HW75_HID_MOUSE
 	return hid_mouse_wheel_report(binding->param1, false);
+#else
+	/* C 调试版临时关闭鼠标 HID，滚轮置为空操作，避免链接未定义符号 */
+	return 0;
+#endif
 }
 
 static const struct behavior_driver_api behavior_mouse_wheel_driver_api = {
