@@ -9,8 +9,8 @@
  * 全刷：依据 HINK-E029A01 datasheet，LUT / VCOM / border 波形随屏出厂
  * 烧录于控制器片内 OTP（"Waveform stored in On-chip OTP"），故 full 不
  * 提供自定义 lut，刷新时由 ssd16xx 驱动置位 LOAD_LUT 从 OTP 加载本屏出厂
- * 波形，避免 B 版本为原配屏调校的自定义全刷 LUT 与本屏波形不匹配而出现
- * “刷入图片无变化”的问题。
+ * 波形，保证与本屏出厂波形匹配（B 版本为原配屏调校的自定义全刷 LUT 不一定
+ * 适用本屏）。注：“刷入图片无变化”的真正根因是 BUSY 极性接反，见下方修正。
  *
  * 局刷：本驱动 ssd1675a quirks 的 ctrl2_full == ctrl2_partial（均为
  * TO_PATTERN，无 MODE2），全刷 / 局刷的区别完全取决于 LUT 波形。若 partial
@@ -21,6 +21,18 @@
  */
 
 &ssd16xx {
+	/*
+	 * 根因修正：HINK-E029A01 的驱动 IC 实为 SSD1608（见原厂规格书机械图
+	 * "DRIVE IC: SSD1608"），其 BUSY 为低电平有效（低=忙、高=空闲，规格书
+	 * Note 6-4），与 base dts 默认的 GPIO_ACTIVE_HIGH（SSD1675A 约定）相反。
+	 * 原配置下 ssd16xx_busy_wait 在空闲(BUSY=高)时死等低电平，controller_init
+	 * 第一条命令即卡死 → 屏幕从不刷新（上位机写入无反应、RGB 卡更新中、USB 超时）。
+	 * 此处改为 ACTIVE_LOW 修正极性。296x128 几何下 ssd1675a quirks
+	 * （X=8bit 页地址 / Y=16bit 门地址、GEN1 ctrl2）与 SSD1608 寄存器兼容，
+	 * 故 compatible 沿用不变，仅修正 BUSY 极性。
+	 */
+	busy-gpios = <&gpioc 1 GPIO_ACTIVE_LOW>;
+
 	full {
 		/* VGH = 19V */
 		gdv = [15];
