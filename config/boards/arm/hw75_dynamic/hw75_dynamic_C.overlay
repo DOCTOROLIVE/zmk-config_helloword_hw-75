@@ -7,8 +7,8 @@
  * HINK-E029A01 (296x128) 专用墨水屏配置。
  *
  * 本屏驱动 IC 为 SSD1608（IL3820 兼容），时序与 base dts 默认的 SSD1675A
- * 不同。参考实测可用的 GxEPD2_290 驱动（GDEH029A1 / 排线标 A01，同规格
- * 296x128，天气墨水屏项目 weather-ink-screen 即用此驱动）：
+ * 不同。全刷波形改用 Waveshare epd2in9（SSD1608 / 296x128）的标准
+ * lut_full_update，局刷沿用 GxEPD2_290 / Waveshare 通用的 lut_partial：
  *   - 不走片内 OTP 波形加载，而是直接写 30 字节自定义 LUT（命令 0x32）；
  *   - 升压软启动 0x0C = D7/D6/9D（规格书 p12 的 POR 默认是 CF/CE/8D）；
  *   - VCOM 0x2C = 0xA8、dummy-line 0x3A = 0x1A；
@@ -52,7 +52,7 @@
 	/* BUSY 低电平有效（空闲高），依 HINK-E029A01 规格书 Note 6-4 */
 	busy-gpios = <&gpioc 1 GPIO_ACTIVE_LOW>;
 
-	/* 升压软启动：与 GxEPD2_290 一致（SSD1608 实测可用值） */
+	/* 升压软启动：Waveshare epd2in9 / GxEPD2_290 通用值（SSD1608 实测可用） */
 	softstart = [d7 d6 9d];
 
 	full {
@@ -70,11 +70,17 @@
 		/* 删除后保留 0x3B 的 POR = 8h（2us/gate line），详见文件头说明 */
 		/delete-property/ gate-line-width;
 
-		/* 全刷 LUT：GxEPD2_290 LUTDefault_full（30 字节，不含 0x32 命令字节） */
+		/*
+		 * 全刷 LUT：Waveshare epd2in9 标准 lut_full_update（30 字节，
+		 * 不含 0x32 命令字节）。相比 GxEPD2_290 的波形，其 20~24 字节
+		 * 的相位时间 F8 B4 13 51 35 与 25~29 字节的重复次数
+		 * 51 51 19 01 00 均非零，驱动更充分，是 296x128 SSD1608
+		 * 屏上最通用的全刷波形。
+		 */
 		lut = [
-			50 AA 55 AA 11 00 00 00 00 00
-			00 00 00 00 00 00 00 00 00 00
-			FF FF 1F 00 00 00 00 00 00 00
+			02 02 01 11 12 12 22 22 66 69
+			69 59 58 99 99 88 00 00 00 00
+			F8 B4 13 51 35 51 51 19 01 00
 		];
 	};
 
@@ -87,7 +93,7 @@
 
 		/* 不声明 gate-line-width，保留 0x3B 的 POR = 8h，详见文件头说明 */
 
-		/* 局刷 LUT：GxEPD2_290 LUTDefault_part（30 字节） */
+		/* 局刷 LUT：Waveshare epd2in9 / GxEPD2_290 通用 lut_partial（30 字节） */
 		lut = [
 			10 18 18 08 18 18 08 00 00 00
 			00 00 00 00 00 00 00 00 00 00

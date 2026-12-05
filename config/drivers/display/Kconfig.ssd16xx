@@ -13,7 +13,6 @@ config HW75_SSD16XX
 		DT_HAS_SOLOMON_SSD1680_ENABLED || \
 		DT_HAS_SOLOMON_SSD1681_ENABLED
 	select SPI
-	select HW75_SSD16XX_NO_BLANK_ON_INIT
 	help
 	  Enable driver for SSD16XX compatible controller.
 
@@ -21,5 +20,9 @@ if HW75_SSD16XX
 
 config HW75_SSD16XX_NO_BLANK_ON_INIT
 	bool "Do not blank display on init"
+	# 原先由 HW75_SSD16XX select 强制为 y，改为 default y 后取值不变，
+	# A/B 编译输出完全一致；仅允许个别版本（如 @C）在 conf 中显式关闭，
+	# 以便上电初始化时先把墨水屏全刷为白。
+	default y
 
 endif # HW75_SSD16XX
