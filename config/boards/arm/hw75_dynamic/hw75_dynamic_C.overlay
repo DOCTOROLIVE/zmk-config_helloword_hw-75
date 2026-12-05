@@ -18,9 +18,9 @@
  * 专有的 OTP 加载序列（开时钟→写温度寄存器 0x1A→关时钟）——该序列在
  * SSD1608 上会使 BUSY 拉低后无法恢复，busy_wait 死等导致刷屏卡死。
  *
- * BUSY 极性：HINK-E029A01 规格书 Note 6-4 标明低电平=忙、空闲=高，故先按
- * “空闲高”采用 GPIO_ACTIVE_LOW。若仍无反应，再改 GPIO_ACTIVE_HIGH 试
- * （GxEPD2_290 按高电平=忙处理，与规格书相反，最终以实测空闲电平为准）。
+ * BUSY 极性：改按 GxEPD2_290 实测约定（高电平=忙、空闲=低）采用
+ * GPIO_ACTIVE_HIGH。规格书 Note 6-4 虽标称空闲=高，但实测可用的参考驱动
+ * 按空闲=低处理，故以参考驱动为准；若仍无反应再翻回 GPIO_ACTIVE_LOW。
  *
  * 296x128 几何下 ssd1675a quirks（X=8bit 页地址 / Y=16bit 门地址、GEN1
  * ctrl2 TO_PATTERN）与 SSD1608 寄存器兼容，故 compatible 沿用不变。
@@ -28,8 +28,8 @@
  */
 
 &ssd16xx {
-	/* BUSY 低电平有效（空闲高）；若不行再改 GPIO_ACTIVE_HIGH */
-	busy-gpios = <&gpioc 1 GPIO_ACTIVE_LOW>;
+	/* BUSY 高电平有效（空闲低），与 GxEPD2_290 一致 */
+	busy-gpios = <&gpioc 1 GPIO_ACTIVE_HIGH>;
 
 	/* 升压软启动：与 GxEPD2_290 一致（SSD1608 实测可用值） */
 	softstart = [d7 d6 9d];
