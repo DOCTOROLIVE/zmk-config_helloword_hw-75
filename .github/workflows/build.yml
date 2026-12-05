@@ -30,10 +30,9 @@ jobs:
         run: |
           for i in 1 2 3; do apt-get update && break || sleep 15; done
           apt-get install -y python3-pip protobuf-compiler curl
-          curl -fsSL https://deb.nodesource.com/setup_18.x | bash -
-          apt-get install -y nodejs
+          for i in 1 2 3; do curl -fsSL https://deb.nodesource.com/setup_18.x | bash - && apt-get install -y nodejs && break || sleep 15; done
           pip install -U fonttools
-          npm install -g lv_font_conv
+          for i in 1 2 3; do npm install -g lv_font_conv && break || sleep 15; done
 
       - name: Cache west modules
         uses: actions/cache@v4
