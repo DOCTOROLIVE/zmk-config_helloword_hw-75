@@ -25,4 +25,11 @@ config HW75_SSD16XX_NO_BLANK_ON_INIT
 	# 以便上电初始化时先把墨水屏全刷为白。
 	default y
 
+config HW75_SSD16XX_BUSY_TIMEOUT
+	bool "BUSY wait timeout fuse and power-on diagnostics (debug only)"
+	# 调试开关：为 busy_wait 增加 3 秒超时熔断，并在上电时记录 BUSY 原始电平
+	# 与复位探针日志，用于定位 C 屏 BUSY 恒低导致键盘上电卡死的根因。
+	# default n：A/B 编译输出完全不变；仅 @C 在 conf 中显式开启。
+	default n
+
 endif # HW75_SSD16XX

@@ -66,6 +66,10 @@ struct ssd16xx_data {
 #ifdef CONFIG_HW75_SSD16XX_NO_BLANK_ON_INIT
 	bool controller_inited;
 #endif
+#ifdef CONFIG_HW75_SSD16XX_BUSY_TIMEOUT
+	/* 调试熔断标志：BUSY 超时后置位，后续命令直接失败，避免启动被永久阻塞 */
+	bool bus_fault;
+#endif
 	bool read_supported;
 	uint8_t scan_mode;
 	bool blanking_on;
@@ -122,8 +126,27 @@ static inline void ssd16xx_busy_wait(const struct device *dev)
 	const struct ssd16xx_config *config = dev->config;
 	int pin = gpio_pin_get_dt(&config->busy_gpio);
 
+#ifdef CONFIG_HW75_SSD16XX_BUSY_TIMEOUT
+	struct ssd16xx_data *data = dev->data;
+	const int64_t deadline = k_uptime_get() + 3000;
+
+	/* 熔断已置位则立即返回，避免后续上千条命令每条都等 3 秒 */
+	if (data->bus_fault) {
+		return;
+	}
+#endif
+
 	while (pin > 0) {
 		__ASSERT(pin >= 0, "Failed to get pin level");
+#ifdef CONFIG_HW75_SSD16XX_BUSY_TIMEOUT
+		if (k_uptime_get() > deadline) {
+			data->bus_fault = true;
+			LOG_ERR("eink diag: BUSY timeout, raw=%d logical=%d, fault latched",
+				gpio_pin_get(config->busy_gpio.port,
+					     config->busy_gpio.pin), pin);
+			return;
+		}
+#endif
 		k_msleep(SSD16XX_BUSY_DELAY);
 		pin = gpio_pin_get_dt(&config->busy_gpio);
 	}
@@ -138,6 +161,16 @@ static inline int ssd16xx_write_cmd(const struct device *dev, uint8_t cmd,
 	int err = 0;
 
 	ssd16xx_busy_wait(dev);
+
+#ifdef CONFIG_HW75_SSD16XX_BUSY_TIMEOUT
+	{
+		struct ssd16xx_data *data = dev->data;
+
+		if (data->bus_fault) {
+			return -EIO;
+		}
+	}
+#endif
 
 	err = gpio_pin_set_dt(&config->dc_gpio, 1);
 	if (err < 0) {
@@ -189,6 +222,12 @@ static inline int ssd16xx_read_cmd(const struct device *dev, uint8_t cmd,
 	}
 
 	ssd16xx_busy_wait(dev);
+
+#ifdef CONFIG_HW75_SSD16XX_BUSY_TIMEOUT
+	if (dev_data->bus_fault) {
+		return -EIO;
+	}
+#endif
 
 	err = gpio_pin_set_dt(&config->dc_gpio, 1);
 	if (err < 0) {
@@ -904,18 +943,48 @@ static int ssd16xx_controller_init(const struct device *dev)
 	data->blanking_on = false;
 	data->profile = SSD16XX_PROFILE_INVALID;
 
+#ifdef CONFIG_HW75_SSD16XX_BUSY_TIMEOUT
+	/* 上电诊断：记录复位前 BUSY 原始物理电平（0=低，1=高）与逻辑电平 */
+	LOG_ERR("eink diag: BUSY raw=%d logical=%d (pre-reset)",
+		gpio_pin_get(config->busy_gpio.port, config->busy_gpio.pin),
+		gpio_pin_get_dt(&config->busy_gpio));
+#endif
+
 	err = gpio_pin_set_dt(&config->reset_gpio, 1);
 	if (err < 0) {
 		return err;
 	}
 
 	k_msleep(SSD16XX_RESET_DELAY);
+#ifdef CONFIG_HW75_SSD16XX_BUSY_TIMEOUT
+	LOG_ERR("eink diag: BUSY raw=%d (reset asserted, 1ms)",
+		gpio_pin_get(config->busy_gpio.port, config->busy_gpio.pin));
+#endif
 	err = gpio_pin_set_dt(&config->reset_gpio, 0);
 	if (err < 0) {
 		return err;
 	}
 
 	k_msleep(SSD16XX_RESET_DELAY);
+#ifdef CONFIG_HW75_SSD16XX_BUSY_TIMEOUT
+	{
+		int busy_raw = gpio_pin_get(config->busy_gpio.port,
+					    config->busy_gpio.pin);
+
+		LOG_ERR("eink diag: BUSY raw=%d (post-reset 1ms)", busy_raw);
+		if (busy_raw == 0) {
+			/* 标准 1ms 复位未释放 BUSY：用 GxEPD2_290 的 10ms 复位时序再探一次，
+			 * 区分“复位脉冲过短”(H5) 与“复位/供电/排线故障”(H2/H3/H4) */
+			gpio_pin_set_dt(&config->reset_gpio, 1);
+			k_msleep(10);
+			gpio_pin_set_dt(&config->reset_gpio, 0);
+			k_msleep(10);
+			LOG_ERR("eink diag: BUSY raw=%d (post-reset 10ms probe)",
+				gpio_pin_get(config->busy_gpio.port,
+					     config->busy_gpio.pin));
+		}
+	}
+#endif
 
 	if (config->orientation == 1) {
 		data->scan_mode = SSD16XX_DATA_ENTRY_XIYDY;
