@@ -80,6 +80,8 @@ struct ssd16xx_data {
 	int diag_init_result;
 	bool diag_busy_floating;
 	bool diag_refresh_busy;
+	/* 复位保持/释放窗口内 BUSY 是否曾为高：高=面板对复位有响应（已供电、活着） */
+	bool diag_reset_busy_high;
 #endif
 	bool read_supported;
 	uint8_t scan_mode;
@@ -986,7 +988,20 @@ static int ssd16xx_controller_init(const struct device *dev)
 		return err;
 	}
 
-	k_msleep(IS_ENABLED(CONFIG_HW75_SSD16XX_RGB_DIAG) ? 200 : SSD16XX_RESET_DELAY);
+#ifdef CONFIG_HW75_SSD16XX_RGB_DIAG
+	/* 复位保持/释放期间密集采样 BUSY（每 20ms×10=200ms）：活面板在复位
+	 * 或释放后初始化时会驱动 BUSY 为高（忙）。任一次为高即判定面板对复位
+	 * 有响应（已供电、排线接通）；全程低则面板对复位无响应。仅 @C，
+	 * A/B 仍为 SSD16XX_RESET_DELAY，时序与产物不变。 */
+	for (int i = 0; i < 10; i++) {
+		if (gpio_pin_get(config->busy_gpio.port, config->busy_gpio.pin) == 1) {
+			data->diag_reset_busy_high = true;
+		}
+		k_msleep(20);
+	}
+#else
+	k_msleep(SSD16XX_RESET_DELAY);
+#endif
 #ifdef CONFIG_HW75_SSD16XX_BUSY_TIMEOUT
 	LOG_ERR("eink diag: BUSY raw=%d (reset asserted)",
 		gpio_pin_get(config->busy_gpio.port, config->busy_gpio.pin));
@@ -996,7 +1011,20 @@ static int ssd16xx_controller_init(const struct device *dev)
 		return err;
 	}
 
-	k_msleep(IS_ENABLED(CONFIG_HW75_SSD16XX_RGB_DIAG) ? 200 : SSD16XX_RESET_DELAY);
+#ifdef CONFIG_HW75_SSD16XX_RGB_DIAG
+	/* 复位保持/释放期间密集采样 BUSY（每 20ms×10=200ms）：活面板在复位
+	 * 或释放后初始化时会驱动 BUSY 为高（忙）。任一次为高即判定面板对复位
+	 * 有响应（已供电、排线接通）；全程低则面板对复位无响应。仅 @C，
+	 * A/B 仍为 SSD16XX_RESET_DELAY，时序与产物不变。 */
+	for (int i = 0; i < 10; i++) {
+		if (gpio_pin_get(config->busy_gpio.port, config->busy_gpio.pin) == 1) {
+			data->diag_reset_busy_high = true;
+		}
+		k_msleep(20);
+	}
+#else
+	k_msleep(SSD16XX_RESET_DELAY);
+#endif
 #ifdef CONFIG_HW75_SSD16XX_BUSY_TIMEOUT
 	{
 		int busy_raw = gpio_pin_get(config->busy_gpio.port,
@@ -1290,12 +1318,13 @@ DT_FOREACH_STATUS_OKAY_VARGS(solomon_ssd1681, SSD16XX_DEFINE,
  * 无串口诊断：STATUS 指示灯（WS2812 灯 3/2/1）闪烁编码，循环播放。
  * 每个周期：N 次红闪（亮 1000ms / 灭 1000ms）+ 2 秒绿色停顿。
  *   1 闪 = BUSY 熔断锁存（当前极性下 BUSY 被判为忙，首条命令即 3 秒超时）
- *   2 闪 = 命令全部发出但刷新后 BUSY 无动作（面板对 SPI 无响应）
+ *   2 闪 = 复位全程 BUSY 均低 + 刷新无动作（面板对复位无响应：未供电/排线未接通/损坏）
  *   3 闪 = 刷新后 BUSY 进入忙电平（面板有响应；若仍不闪白则是波形/电压问题）
  *   4 闪 = controller_init 失败但非熔断（SPI/GPIO 错误）
  *   5 闪 = 复位前 BUSY 原始电平采样不一致（BUSY 悬空/排线接触不良）
+ *   6 闪 = 复位期间 BUSY 曾为高（面板已供电、对复位有响应），但刷新无动作（SPI 命令路径/DC/CS 问题）
  * 诊断直接驱动 STATUS 灯，亮度固定，不受休眠/旋钮校准状态位影响。
- * 当前极性 ACTIVE_HIGH 下：1 闪即原始空闲=高，2/3 闪即原始空闲=低。
+ * 当前极性 ACTIVE_HIGH 下：1 闪即原始空闲=高，2/3/6 闪即原始空闲=低。
  * 若灯常红或常绿、始终没有“红闪 + 绿停顿”循环，说明诊断循环未运行。
  */
 static int ssd16xx_diag_blinks;
@@ -1365,7 +1394,11 @@ static int ssd16xx_diag_init(const struct device *dev)
 		ssd16xx_diag_blinks = 4;
 	} else if (data->diag_refresh_busy) {
 		ssd16xx_diag_blinks = 3;
+	} else if (data->diag_reset_busy_high) {
+		/* 面板对复位有响应（活着），但刷新无动作：SPI 命令路径/DC/CS 问题 */
+		ssd16xx_diag_blinks = 6;
 	} else {
+		/* 复位全程 BUSY 均低 + 刷新无动作：面板对复位无响应（未供电/排线/损坏） */
 		ssd16xx_diag_blinks = 2;
 	}
 
