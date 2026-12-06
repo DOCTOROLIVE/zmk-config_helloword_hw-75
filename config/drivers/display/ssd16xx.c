@@ -22,6 +22,7 @@ LOG_MODULE_REGISTER(ssd16xx);
 #include "ssd16xx_regs.h"
 
 #ifdef CONFIG_HW75_SSD16XX_RGB_DIAG
+#include <zephyr/sys/util.h>
 #include <app/indicator.h>
 #endif
 
@@ -1040,7 +1041,7 @@ static int ssd16xx_controller_init(const struct device *dev)
 	if (err == 0) {
 		/* 全刷已触发：100ms/500ms 后采样 BUSY，判断面板是否真正进入刷新（忙电平） */
 		const int busy_active =
-			(config->busy_gpio.flags & GPIO_ACTIVE_LOW) ? 0 : 1;
+			(config->busy_gpio.dt_flags & GPIO_ACTIVE_LOW) ? 0 : 1;
 		int raw1, raw2;
 
 		k_msleep(100);
@@ -1320,7 +1321,9 @@ static int ssd16xx_diag_init(const struct device *dev)
 {
 	ARG_UNUSED(dev);
 
-	const struct device *eink = DEVICE_DT_GET(DT_ALIAS(eink));
+	/* 注意：alias eink 指向 eink-sw-rotate 包装设备，其 data 不是
+	 * ssd16xx_data；必须直接取 ssd16xx 控制器节点才能读到诊断字段 */
+	const struct device *eink = DEVICE_DT_GET(DT_NODELABEL(ssd16xx));
 	struct ssd16xx_data *data = eink->data;
 
 	if (data->diag_busy_floating) {
