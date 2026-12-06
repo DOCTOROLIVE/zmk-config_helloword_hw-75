@@ -20,11 +20,16 @@
  * 专有的 OTP 加载序列（开时钟→写温度寄存器 0x1A→关时钟），改用与本屏
  * 同族（SSD1608 / 296x128）实测可用的波形，避免出厂波形批次差异。
  *
- * BUSY 极性：HINK-E029A01 规格书 Note 6-4 明确“低=忙、空闲=高”，故用
- * GPIO_ACTIVE_LOW。注意 base dts 默认 GPIO_ACTIVE_HIGH 是给原装屏（空闲=低）
- * 用的，A/B 沿用且正常；C 屏极性相反，必须覆盖为 ACTIVE_LOW，否则 busy_wait
- * 会把空闲高电平当成忙，在第一条命令处死等（无超时）→ 屏幕完全无反应。
- * GxEPD2_290 的 busy_level=HIGH 针对 GDEH029A1（空闲=低），不适用本屏。
+ * BUSY 极性：改用 GPIO_ACTIVE_HIGH（忙=高、空闲=低），与同板 A/B 原装屏一致。
+ * 此前按规格书 Note 6-4 设 ACTIVE_LOW（假设空闲=高），但 build-24 实测：
+ * gate 笔误已修 + 自定义 LUT + 上电全刷下，键盘正常启动而屏完全不闪白，
+ * 符合“BUSY 被误判为忙 → 3 秒熔断 → bus_fault 锁存 → 全刷未执行”的链路。
+ * 同板 A/B 原装屏（空闲=低）用 ACTIVE_HIGH 正常；多数 2.9" SSD1608 模组
+ * （GDEH029A1 等，GxEPD2 busy_level=HIGH）亦为空闲=低，故本面板大概率
+ * 空闲=低，ACTIVE_LOW 反而把空闲低读成忙。早期“两种极性都失败”是在
+ * gate-line-width 被误写 1h（波形快 8 倍）下测的，结论被污染；gate 修复后
+ * 重测 ACTIVE_HIGH 才是干净对照。保留 BUSY_TIMEOUT=y：即便极性仍不对也
+ * 只熔断不卡死，键盘安全。
  *
  * 296x128 几何下 ssd1675a quirks（X=8bit 页地址 / Y=16bit 门地址、GEN1
  * ctrl2 TO_PATTERN）与 SSD1608 寄存器兼容，故 compatible 沿用不变。
@@ -49,8 +54,8 @@
  */
 
 &ssd16xx {
-	/* BUSY 低电平有效（空闲高），依 HINK-E029A01 规格书 Note 6-4 */
-	busy-gpios = <&gpioc 1 GPIO_ACTIVE_LOW>;
+	/* BUSY 忙=高、空闲=低（GPIO_ACTIVE_HIGH），与同板 A/B 原装屏一致；详见文件头 */
+	busy-gpios = <&gpioc 1 GPIO_ACTIVE_HIGH>;
 
 	/* 升压软启动：Waveshare epd2in9 / GxEPD2_290 通用值（SSD1608 实测可用） */
 	softstart = [d7 d6 9d];
