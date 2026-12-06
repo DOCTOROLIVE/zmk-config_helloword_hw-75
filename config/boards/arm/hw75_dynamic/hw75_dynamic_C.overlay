@@ -30,6 +30,9 @@
  * gate-line-width 被误写 1h（波形快 8 倍）下测的，结论被污染；gate 修复后
  * 重测 ACTIVE_HIGH 才是干净对照。保留 BUSY_TIMEOUT=y：即便极性仍不对也
  * 只熔断不卡死，键盘安全。
+ * build-25 实测：ACTIVE_HIGH 仍不闪白，两种极性均失败，说明问题不止极性
+ * （面板可能未收到 SPI 命令或 BUSY 悬空）。已转入 RGB 指示灯无串口诊断，
+ * 闪烁编码见 C.conf 的 CONFIG_HW75_SSD16XX_RGB_DIAG 说明。
  *
  * 296x128 几何下 ssd1675a quirks（X=8bit 页地址 / Y=16bit 门地址、GEN1
  * ctrl2 TO_PATTERN）与 SSD1608 寄存器兼容，故 compatible 沿用不变。

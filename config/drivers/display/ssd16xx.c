@@ -21,6 +21,10 @@ LOG_MODULE_REGISTER(ssd16xx);
 #include <zephyr/display/ssd16xx.h>
 #include "ssd16xx_regs.h"
 
+#ifdef CONFIG_HW75_SSD16XX_RGB_DIAG
+#include <app/indicator.h>
+#endif
+
 /**
  * SSD16xx compatible EPD controller driver.
  */
@@ -69,6 +73,12 @@ struct ssd16xx_data {
 #ifdef CONFIG_HW75_SSD16XX_BUSY_TIMEOUT
 	/* 调试熔断标志：BUSY 超时后置位，后续命令直接失败，避免启动被永久阻塞 */
 	bool bus_fault;
+#endif
+#ifdef CONFIG_HW75_SSD16XX_RGB_DIAG
+	/* 无串口诊断：上电全刷结果，由 STATUS 指示灯闪烁编码报告（见文件尾） */
+	int diag_init_result;
+	bool diag_busy_floating;
+	bool diag_refresh_busy;
 #endif
 	bool read_supported;
 	uint8_t scan_mode;
@@ -950,6 +960,24 @@ static int ssd16xx_controller_init(const struct device *dev)
 		gpio_pin_get_dt(&config->busy_gpio));
 #endif
 
+#ifdef CONFIG_HW75_SSD16XX_RGB_DIAG
+	/* 复位前采样 BUSY 原始电平 8 次（间隔 10ms）：不一致判为悬空（排线未接通/接触不良） */
+	{
+		int first = gpio_pin_get(config->busy_gpio.port, config->busy_gpio.pin);
+		bool mixed = false;
+
+		for (int i = 0; i < 8; i++) {
+			int raw = gpio_pin_get(config->busy_gpio.port,
+					       config->busy_gpio.pin);
+			if (raw != first) {
+				mixed = true;
+			}
+			k_msleep(10);
+		}
+		data->diag_busy_floating = mixed;
+	}
+#endif
+
 	err = gpio_pin_set_dt(&config->reset_gpio, 1);
 	if (err < 0) {
 		return err;
@@ -1008,6 +1036,20 @@ static int ssd16xx_controller_init(const struct device *dev)
 	}
 
 	err = ssd16xx_update_display(dev);
+#ifdef CONFIG_HW75_SSD16XX_RGB_DIAG
+	if (err == 0) {
+		/* 全刷已触发：100ms/500ms 后采样 BUSY，判断面板是否真正进入刷新（忙电平） */
+		const int busy_active =
+			(config->busy_gpio.flags & GPIO_ACTIVE_LOW) ? 0 : 1;
+		int raw1, raw2;
+
+		k_msleep(100);
+		raw1 = gpio_pin_get(config->busy_gpio.port, config->busy_gpio.pin);
+		k_msleep(400);
+		raw2 = gpio_pin_get(config->busy_gpio.port, config->busy_gpio.pin);
+		data->diag_refresh_busy = (raw1 == busy_active) || (raw2 == busy_active);
+	}
+#endif
 	if (err < 0) {
 		return err;
 	}
@@ -1071,7 +1113,11 @@ static int ssd16xx_init(const struct device *dev)
 	}
 
 #ifndef CONFIG_HW75_SSD16XX_NO_BLANK_ON_INIT
-	return ssd16xx_controller_init(dev);
+	err = ssd16xx_controller_init(dev);
+#ifdef CONFIG_HW75_SSD16XX_RGB_DIAG
+	data->diag_init_result = err;
+#endif
+	return err;
 #else
 	return 0;
 #endif
@@ -1235,3 +1281,64 @@ DT_FOREACH_STATUS_OKAY_VARGS(solomon_ssd1680, SSD16XX_DEFINE,
 			     &quirks_solomon_ssd1680);
 DT_FOREACH_STATUS_OKAY_VARGS(solomon_ssd1681, SSD16XX_DEFINE,
 			     &quirks_solomon_ssd1681);
+
+#ifdef CONFIG_HW75_SSD16XX_RGB_DIAG
+/*
+ * 无串口诊断：STATUS 指示灯（WS2812 灯 3/2/1）闪烁编码，循环播放。
+ * 每个周期：N 次红闪（亮 250ms / 灭 250ms）+ 2 秒绿色停顿。
+ *   1 闪 = BUSY 熔断锁存（当前极性下 BUSY 被判为忙，首条命令即 3 秒超时）
+ *   2 闪 = 命令全部发出但刷新后 BUSY 无动作（面板对 SPI 无响应）
+ *   3 闪 = 刷新后 BUSY 进入忙电平（面板有响应；若仍不闪白则是波形/电压问题）
+ *   4 闪 = controller_init 失败但非熔断（SPI/GPIO 错误）
+ *   5 闪 = 复位前 BUSY 原始电平采样不一致（BUSY 悬空/排线接触不良）
+ * 常绿不闪 = 诊断未运行。当前极性 ACTIVE_HIGH 下：1 闪即原始空闲=高，
+ * 2/3 闪即原始空闲=低。键盘休眠后亮度降为 10，按任意键唤醒即可观察。
+ */
+static int ssd16xx_diag_blinks;
+static int ssd16xx_diag_step;
+
+static void ssd16xx_diag_work_fn(struct k_work *work);
+static K_WORK_DELAYABLE_DEFINE(ssd16xx_diag_work, ssd16xx_diag_work_fn);
+
+static void ssd16xx_diag_work_fn(struct k_work *work)
+{
+	ARG_UNUSED(work);
+
+	int cycle = 2 * ssd16xx_diag_blinks + 8;
+	int pos = ssd16xx_diag_step % cycle;
+
+	if (pos < 2 * ssd16xx_diag_blinks && (pos % 2) == 0) {
+		indicator_set_bits(BIT(1));
+	} else {
+		indicator_clear_bits(BIT(1));
+	}
+	ssd16xx_diag_step++;
+	k_work_reschedule(&ssd16xx_diag_work, K_MSEC(250));
+}
+
+static int ssd16xx_diag_init(const struct device *dev)
+{
+	ARG_UNUSED(dev);
+
+	const struct device *eink = DEVICE_DT_GET(DT_ALIAS(eink));
+	struct ssd16xx_data *data = eink->data;
+
+	if (data->diag_busy_floating) {
+		ssd16xx_diag_blinks = 5;
+	} else if (data->bus_fault) {
+		ssd16xx_diag_blinks = 1;
+	} else if (data->diag_init_result < 0) {
+		ssd16xx_diag_blinks = 4;
+	} else if (data->diag_refresh_busy) {
+		ssd16xx_diag_blinks = 3;
+	} else {
+		ssd16xx_diag_blinks = 2;
+	}
+
+	k_work_reschedule(&ssd16xx_diag_work, K_MSEC(500));
+	return 0;
+}
+
+/* 在 indicator_init（APPLICATION）之后启动，确保 STATUS 灯与设置已就绪 */
+SYS_INIT(ssd16xx_diag_init, APPLICATION, CONFIG_APPLICATION_INIT_PRIORITY + 1);
+#endif

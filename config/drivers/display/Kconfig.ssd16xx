@@ -32,4 +32,12 @@ config HW75_SSD16XX_BUSY_TIMEOUT
 	# default n：A/B 编译输出完全不变；仅 @C 在 conf 中显式开启。
 	default n
 
+config HW75_SSD16XX_RGB_DIAG
+	bool "Report eink power-on diagnostics via STATUS RGB LED (debug only)"
+	depends on HW75_SSD16XX_BUSY_TIMEOUT
+	# 调试开关：无串口条件下用 STATUS 指示灯闪烁编码报告上电全刷诊断
+	# 结果（BUSY 熔断/面板无响应/面板有响应/其他错误/BUSY 悬空）。
+	# default n：A/B 编译输出完全不变；仅 @C 在 conf 中显式开启。
+	default n
+
 endif # HW75_SSD16XX
