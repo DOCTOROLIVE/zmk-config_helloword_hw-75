@@ -1342,6 +1342,8 @@ static int ssd16xx_diag_init(const struct device *dev)
 	return 0;
 }
 
-/* 在 indicator_init（APPLICATION）之后启动，确保 STATUS 灯与设置已就绪 */
-SYS_INIT(ssd16xx_diag_init, APPLICATION, CONFIG_APPLICATION_INIT_PRIORITY + 1);
+/* 在 indicator_init（APPLICATION，默认优先级 90）之后启动，确保 STATUS 灯已就绪。
+ * 注意：Zephyr 会把 SYS_INIT 优先级字符串化拼进 section 名，禁止使用
+ * CONFIG_X + 1 这类表达式（run#27 链接错误根因），必须用十进制字面量 */
+SYS_INIT(ssd16xx_diag_init, APPLICATION, 91);
 #endif
