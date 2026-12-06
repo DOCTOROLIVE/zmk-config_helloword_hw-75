@@ -1286,7 +1286,7 @@ DT_FOREACH_STATUS_OKAY_VARGS(solomon_ssd1681, SSD16XX_DEFINE,
 #ifdef CONFIG_HW75_SSD16XX_RGB_DIAG
 /*
  * 无串口诊断：STATUS 指示灯（WS2812 灯 3/2/1）闪烁编码，循环播放。
- * 每个周期：N 次红闪（亮 250ms / 灭 250ms）+ 2 秒绿色停顿。
+ * 每个周期：N 次红闪（亮 1000ms / 灭 1000ms）+ 2 秒绿色停顿。
  *   1 闪 = BUSY 熔断锁存（当前极性下 BUSY 被判为忙，首条命令即 3 秒超时）
  *   2 闪 = 命令全部发出但刷新后 BUSY 无动作（面板对 SPI 无响应）
  *   3 闪 = 刷新后 BUSY 进入忙电平（面板有响应；若仍不闪白则是波形/电压问题）
@@ -1316,7 +1316,8 @@ static void ssd16xx_diag_work_fn(struct k_work *work)
 {
 	ARG_UNUSED(work);
 
-	int cycle = 2 * ssd16xx_diag_blinks + 8;
+	/* 2*blinks 步红闪 + 2 步绿停顿；每步 1000ms，故绿停顿为 2 秒 */
+	int cycle = 2 * ssd16xx_diag_blinks + 2;
 	int pos = ssd16xx_diag_step % cycle;
 	struct led_rgb color = {0};
 	bool lit = false;
@@ -1342,7 +1343,7 @@ static void ssd16xx_diag_work_fn(struct k_work *work)
 	irq_unlock(key);
 
 	ssd16xx_diag_step++;
-	k_work_reschedule(&ssd16xx_diag_work, K_MSEC(250));
+	k_work_reschedule(&ssd16xx_diag_work, K_MSEC(1000));
 }
 
 static int ssd16xx_diag_init(const struct device *dev)
