@@ -23,7 +23,7 @@ LOG_MODULE_REGISTER(ssd16xx);
 
 #ifdef CONFIG_HW75_SSD16XX_RGB_DIAG
 #include <zephyr/sys/util.h>
-#include <app/indicator.h>
+#include <zephyr/drivers/led_strip_remap.h>
 #endif
 
 /**
@@ -1292,11 +1292,22 @@ DT_FOREACH_STATUS_OKAY_VARGS(solomon_ssd1681, SSD16XX_DEFINE,
  *   3 闪 = 刷新后 BUSY 进入忙电平（面板有响应；若仍不闪白则是波形/电压问题）
  *   4 闪 = controller_init 失败但非熔断（SPI/GPIO 错误）
  *   5 闪 = 复位前 BUSY 原始电平采样不一致（BUSY 悬空/排线接触不良）
- * 常绿不闪 = 诊断未运行。当前极性 ACTIVE_HIGH 下：1 闪即原始空闲=高，
- * 2/3 闪即原始空闲=低。键盘休眠后亮度降为 10，按任意键唤醒即可观察。
+ * 诊断直接驱动 STATUS 灯，亮度固定，不受休眠/旋钮校准状态位影响。
+ * 当前极性 ACTIVE_HIGH 下：1 闪即原始空闲=高，2/3 闪即原始空闲=低。
+ * 若灯常红或常绿、始终没有“红闪 + 绿停顿”循环，说明诊断循环未运行。
  */
 static int ssd16xx_diag_blinks;
 static int ssd16xx_diag_step;
+
+/*
+ * 直接驱动 STATUS 灯，绕过 indicator 的状态位掩码：
+ * indicator.c 中只要 state != 0 就渲染红色，而开机时旋钮校准会置位
+ * BIT(0)（校准失败则永久锁存），会把仅翻转 BIT(1) 的诊断闪烁完全掩盖
+ * 成“长红不闪”。故诊断周期直接操作 led_strip_remap，与旋钮/墨水屏
+ * 状态位无关，确保闪烁编码可见。仅 @C 诊断开关下编译，A/B 不受影响。
+ */
+static const struct device *ssd16xx_diag_strip =
+	DEVICE_DT_GET(DT_CHOSEN(zmk_underglow));
 
 static void ssd16xx_diag_work_fn(struct k_work *work);
 static K_WORK_DELAYABLE_DEFINE(ssd16xx_diag_work, ssd16xx_diag_work_fn);
@@ -1307,12 +1318,29 @@ static void ssd16xx_diag_work_fn(struct k_work *work)
 
 	int cycle = 2 * ssd16xx_diag_blinks + 8;
 	int pos = ssd16xx_diag_step % cycle;
+	struct led_rgb color = {0};
+	bool lit = false;
 
-	if (pos < 2 * ssd16xx_diag_blinks && (pos % 2) == 0) {
-		indicator_set_bits(BIT(1));
+	if (pos < 2 * ssd16xx_diag_blinks) {
+		/* 红闪阶段：偶数步亮红，奇数步熄灭 */
+		if ((pos % 2) == 0) {
+			color.r = 48;
+			lit = true;
+		}
 	} else {
-		indicator_clear_bits(BIT(1));
+		/* 2 秒绿色停顿：表示诊断循环正在运行 */
+		color.g = 48;
+		lit = true;
 	}
+
+	unsigned int key = irq_lock();
+	if (lit) {
+		led_strip_remap_set(ssd16xx_diag_strip, "STATUS", &color);
+	} else {
+		led_strip_remap_clear(ssd16xx_diag_strip, "STATUS");
+	}
+	irq_unlock(key);
+
 	ssd16xx_diag_step++;
 	k_work_reschedule(&ssd16xx_diag_work, K_MSEC(250));
 }
