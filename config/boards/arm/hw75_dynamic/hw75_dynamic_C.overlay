@@ -101,23 +101,3 @@
 		];
 	};
 };
-
-/*
- * 调试用 USB CDC ACM 虚拟串口（仅 @C）。
- * 无 SWD 调试器时，用 PC 串口终端读取上电 eink 诊断日志。
- * 节点必须挂在 USB 总线控制器 usbotg_fs 下（绑定 on-bus: usb）；
- * STM32F405 无 zephyr_udc0 标签，故用 &usbotg_fs。
- * chosen 把控制台绑定到该 CDC 串口，配合 CONFIG_ZMK_USB_LOGGING。
- * A/B 版本不含此节点，USB 描述符与产物不变。
- */
-/ {
-	chosen {
-		zephyr,console = &cdc_acm_uart0;
-	};
-};
-
-&usbotg_fs {
-	cdc_acm_uart0: cdc_acm_uart0 {
-		compatible = "zephyr,cdc-acm-uart";
-	};
-};
