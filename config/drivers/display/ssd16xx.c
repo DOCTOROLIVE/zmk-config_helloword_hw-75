@@ -979,14 +979,16 @@ static int ssd16xx_controller_init(const struct device *dev)
 	}
 #endif
 
+	/* @C 诊断变体：复位低/高各 200ms（Waveshare epd2in9 时序），排除复位
+	 * 脉宽/恢复时间不足；A/B 仍为 SSD16XX_RESET_DELAY(1ms)，产物不变 */
 	err = gpio_pin_set_dt(&config->reset_gpio, 1);
 	if (err < 0) {
 		return err;
 	}
 
-	k_msleep(SSD16XX_RESET_DELAY);
+	k_msleep(IS_ENABLED(CONFIG_HW75_SSD16XX_RGB_DIAG) ? 200 : SSD16XX_RESET_DELAY);
 #ifdef CONFIG_HW75_SSD16XX_BUSY_TIMEOUT
-	LOG_ERR("eink diag: BUSY raw=%d (reset asserted, 1ms)",
+	LOG_ERR("eink diag: BUSY raw=%d (reset asserted)",
 		gpio_pin_get(config->busy_gpio.port, config->busy_gpio.pin));
 #endif
 	err = gpio_pin_set_dt(&config->reset_gpio, 0);
@@ -994,13 +996,13 @@ static int ssd16xx_controller_init(const struct device *dev)
 		return err;
 	}
 
-	k_msleep(SSD16XX_RESET_DELAY);
+	k_msleep(IS_ENABLED(CONFIG_HW75_SSD16XX_RGB_DIAG) ? 200 : SSD16XX_RESET_DELAY);
 #ifdef CONFIG_HW75_SSD16XX_BUSY_TIMEOUT
 	{
 		int busy_raw = gpio_pin_get(config->busy_gpio.port,
 					    config->busy_gpio.pin);
 
-		LOG_ERR("eink diag: BUSY raw=%d (post-reset 1ms)", busy_raw);
+		LOG_ERR("eink diag: BUSY raw=%d (post-reset)", busy_raw);
 		if (busy_raw == 0) {
 			/* 标准 1ms 复位未释放 BUSY：用 GxEPD2_290 的 10ms 复位时序再探一次，
 			 * 区分“复位脉冲过短”(H5) 与“复位/供电/排线故障”(H2/H3/H4) */

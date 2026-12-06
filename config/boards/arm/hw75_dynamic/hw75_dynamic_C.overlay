@@ -60,6 +60,10 @@
 	/* BUSY 忙=高、空闲=低（GPIO_ACTIVE_HIGH），与同板 A/B 原装屏一致；详见文件头 */
 	busy-gpios = <&gpioc 1 GPIO_ACTIVE_HIGH>;
 
+	/* 诊断变体：SPI 降速 4MHz→1MHz。2 闪=命令已发出但面板无响应，
+	 * 降速增大排线信号建立/保持裕量，排除信号完整性导致命令未被接收。仅 @C。 */
+	spi-max-frequency = <1000000>;
+
 	/* 升压软启动：Waveshare epd2in9 / GxEPD2_290 通用值（SSD1608 实测可用） */
 	softstart = [d7 d6 9d];
 
