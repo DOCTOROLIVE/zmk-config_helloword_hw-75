@@ -4,112 +4,67 @@
  */
 
 /*
- * HINK-E029A01 (296x128) 专用墨水屏配置。
+ * GoodDisplay GDEY029T94 (128x296) 专用墨水屏配置。
  *
- * 本屏驱动 IC 为 SSD1608（IL3820 兼容），时序与 base dts 默认的 SSD1675A
- * 不同。全刷波形改用 Waveshare epd2in9（SSD1608 / 296x128）的标准
- * lut_full_update，局刷沿用 GxEPD2_290 / Waveshare 通用的 lut_partial：
- *   - 不走片内 OTP 波形加载，而是直接写 30 字节自定义 LUT（命令 0x32）；
- *   - 升压软启动 0x0C = D7/D6/9D（规格书 p12 的 POR 默认是 CF/CE/8D）；
- *   - VCOM 0x2C = 0xA8、dummy-line 0x3A = 0x1A；
- *   - gate-time 0x3B 保留 POR 的 0x08（不写该属性，原因见下方【关键】）；
- *   - 不设 gdv/sdv/border-waveform，沿用控制器默认；
- *   - 刷新 0x22 由驱动合成：全刷/局刷均为 0xC7（ENABLE_CLK|ENABLE_ANALOG|
- *     TO_PATTERN|DISABLE_ANALOG|DISABLE_CLK），与 Waveshare epd2in9 一致。
- * 给 full/partial 提供 LUT 后，ssd16xx 驱动走 load_lut 分支，绕开 SSD1675A
- * 专有的 OTP 加载序列（开时钟→写温度寄存器 0x1A→关时钟），改用与本屏
- * 同族（SSD1608 / 296x128）实测可用的波形，避免出厂波形批次差异。
+ * 【根因修正】厂家资料确认本屏驱动 IC 为 SSD1680，而非此前误认的
+ * HINK-E029A01 / SSD1608。之前按 SSD1608 配置：compatible 用 ssd1675a
+ * （GEN1 quirks）+ 30 字节自定义 LUT(0x32) + softstart/VCOM/dummy-line
+ * 等 SSD1608 专有寄存器，导致全刷命令合成为 0xC7；而 SSD1680 实际需要
+ * 0xF7（OTP 波形 + 温度 + GEN2 DISPLAY）。刷新序列错误 → 面板不启动
+ * 电泳刷新 → BUSY 不拉高、屏不闪白（STATUS 灯诊断 2 闪）。
  *
- * BUSY 极性：改用 GPIO_ACTIVE_HIGH（忙=高、空闲=低），与同板 A/B 原装屏一致。
- * 此前按规格书 Note 6-4 设 ACTIVE_LOW（假设空闲=高），但 build-24 实测：
- * gate 笔误已修 + 自定义 LUT + 上电全刷下，键盘正常启动而屏完全不闪白，
- * 符合“BUSY 被误判为忙 → 3 秒熔断 → bus_fault 锁存 → 全刷未执行”的链路。
- * 同板 A/B 原装屏（空闲=低）用 ACTIVE_HIGH 正常；多数 2.9" SSD1608 模组
- * （GDEH029A1 等，GxEPD2 busy_level=HIGH）亦为空闲=低，故本面板大概率
- * 空闲=低，ACTIVE_LOW 反而把空闲低读成忙。早期“两种极性都失败”是在
- * gate-line-width 被误写 1h（波形快 8 倍）下测的，结论被污染；gate 修复后
- * 重测 ACTIVE_HIGH 才是干净对照。保留 BUSY_TIMEOUT=y：即便极性仍不对也
- * 只熔断不卡死，键盘安全。
- * build-25 实测：ACTIVE_HIGH 仍不闪白，两种极性均失败，说明问题不止极性
- * （面板可能未收到 SPI 命令或 BUSY 悬空）。已转入 RGB 指示灯无串口诊断，
- * 闪烁编码见 C.conf 的 CONFIG_HW75_SSD16XX_RGB_DIAG 说明。
+ * 现改用驱动原生 solomon,ssd1680（GEN2 quirks）+ 片内 OTP 波形路径，
+ * 与厂家 STM32 示例 Display_EPD_W21.c 逐条对齐：
+ *   - 不写自定义 LUT（无 lut 属性）→ 驱动 load_lut 走 OTP 分支；
+ *   - tssv=0x80 → 驱动写温度传感器 0x18=0x80（厂家 EPD_HW_Init 同值），
+ *     并使能 LOAD_TEMPERATURE：全刷 0x22 合成 0xF7、局刷 0xFF，
+ *     与厂家 EPD_Update() / EPD_Part_Update() 完全一致；
+ *   - border-waveform：全刷 0x05、局刷 0x80（厂家 0x3C 同值）；
+ *   - 删除 softstart/gdv/sdv/vcom/dummy-line/gate-line-width：厂家初始化
+ *     不写这些 SSD1608/1675A 专有寄存器，沿用 SSD1680 控制器默认。
  *
- * 296x128 几何下 ssd1675a quirks（X=8bit 页地址 / Y=16bit 门地址、GEN1
- * ctrl2 TO_PATTERN）与 SSD1608 寄存器兼容，故 compatible 沿用不变。
- * 规格书 p16 也印证：0x44 的 X 地址为 1 字节（A[4:0]/B[4:0]）、0x45 的
- * Y 地址为 2 字节（A[8:0]/B[8:0]），与 ssd1675a quirks 完全一致。
+ * BUSY 极性：GPIO_ACTIVE_HIGH（忙=高、空闲=低），与厂家一致
+ * （Epaper_READBUSY 等待 isEPD_W21_BUSY==0，注释 "=1 BUSY"）。
+ * 复位时序：厂家为低 10ms + 高 10ms；本驱动 RGB_DIAG 下用 200ms 窗口
+ * 密集采样（更长，安全），A/B 走原 SSD16XX_RESET_DELAY，产物不变。
  *
- * 【关键】gate-line-width 必须删除，不能写值：
- * ssd16xx.c 的 set_profile 存在笔误，写 0x3B 时传的是
- * override_gate_line_width（bool，恒为 1）而非 gate_line_width，
- * 因此 overlay 里无论写 0x08 还是别的值，芯片实际收到的都是 0x01。
- * 规格书 p15 明确 0x3B 的 POR = 8h（GxEPD2/Waveshare 同样用 0x08，
- * 约 2us/gate line）。删掉该属性后控制器保留 POR 的 8h，每行驱动时间
- * 才正常；若被写成 1h，每行仅 0.25us，整帧波形快约 8 倍，电泳粒子
- * 来不及翻转，表现为“屏幕完全无变化”。这也是此前 OTP 方案与自定义
- * LUT 方案、两种 BUSY 极性全部失败的共同原因。
- * 删除属性即可绕开，无需修改共享驱动，A/B 输出不受影响。
- *
- * 另规格书 p12~p16 的命令表中没有 0x03(GDV)、0x04(SDV)、0x18、0x26，
- * 故 full 节点删除 gdv/sdv；LUT 为 30 字节（240 bits），与下方一致。
+ * 几何 width=296 / height=128 不变（ssd1680 quirks max 296x176 容纳得下），
+ * 与 base dts 及 eink-sw-rotate 包装一致。SPI 保留 1MHz 提升排线裕量。
  *
  * 本文件仅作用于 @C 目标，A/B 版本固件不受影响。
  */
 
 &ssd16xx {
-	/* BUSY 忙=高、空闲=低（GPIO_ACTIVE_HIGH），与同板 A/B 原装屏一致；详见文件头 */
+	/* 关键修正：驱动 IC 实为 SSD1680，改用原生 GEN2 quirks */
+	compatible = "solomon,ssd1680";
+
+	/* BUSY 忙=高、空闲=低（GPIO_ACTIVE_HIGH），与厂家 GDEY029T94 一致 */
 	busy-gpios = <&gpioc 1 GPIO_ACTIVE_HIGH>;
 
-	/* 诊断变体：SPI 降速 4MHz→1MHz。2 闪=命令已发出但面板无响应，
-	 * 降速增大排线信号建立/保持裕量，排除信号完整性导致命令未被接收。仅 @C。 */
+	/* SPI 1MHz：提升排线信号完整性裕量（仅 @C） */
 	spi-max-frequency = <1000000>;
 
-	/* 升压软启动：Waveshare epd2in9 / GxEPD2_290 通用值（SSD1608 实测可用） */
-	softstart = [d7 d6 9d];
+	/* 内置温度传感器选择 0x18=0x80：启用 OTP 波形加载 + LOAD_TEMPERATURE，
+	 * 使全刷 0x22=0xF7、局刷 0xFF，与厂家实测一致 */
+	tssv = <0x80>;
 
 	full {
-		/* 删除 SSD1675A 专有电压/边框波形，沿用 SSD1608 默认 */
+		/* 删除 SSD1608/1675A 专有电压/时序寄存器，厂家 SSD1680 初始化不写 */
 		/delete-property/ gdv;
 		/delete-property/ sdv;
-		/delete-property/ border-waveform;
-
-		/* VCOM = 0xA8 */
-		vcom = <0xa8>;
-
-		/* dummy line period = 0x1A（规格书 p15 POR 值，4 dummy lines per gate） */
-		dummy-line = <0x1a>;
-
-		/* 删除后保留 0x3B 的 POR = 8h（2us/gate line），详见文件头说明 */
+		/delete-property/ dummy-line;
 		/delete-property/ gate-line-width;
 
-		/*
-		 * 全刷 LUT：Waveshare epd2in9 标准 lut_full_update（30 字节，
-		 * 不含 0x32 命令字节）。相比 GxEPD2_290 的波形，其 20~24 字节
-		 * 的相位时间 F8 B4 13 51 35 与 25~29 字节的重复次数
-		 * 51 51 19 01 00 均非零，驱动更充分，是 296x128 SSD1608
-		 * 屏上最通用的全刷波形。
-		 */
-		lut = [
-			02 02 01 11 12 12 22 22 66 69
-			69 59 58 99 99 88 00 00 00 00
-			F8 B4 13 51 35 51 51 19 01 00
-		];
+		/* 全刷 border waveform = 0x05（厂家 EPD_HW_Init 0x3C 同值） */
+		border-waveform = <0x05>;
+
+		/* 不声明 lut → 驱动走片内 OTP 波形（load_lut=true），全刷 0xF7 */
 	};
 
 	partial {
-		/* VCOM = 0xA8 */
-		vcom = <0xa8>;
+		/* 局刷 border waveform = 0x80（厂家 EPD_Dis_Part 0x3C 同值） */
+		border-waveform = <0x80>;
 
-		/* dummy line period = 0x1A（规格书 p15 POR 值，4 dummy lines per gate） */
-		dummy-line = <0x1a>;
-
-		/* 不声明 gate-line-width，保留 0x3B 的 POR = 8h，详见文件头说明 */
-
-		/* 局刷 LUT：Waveshare epd2in9 / GxEPD2_290 通用 lut_partial（30 字节） */
-		lut = [
-			10 18 18 08 18 18 08 00 00 00
-			00 00 00 00 00 00 00 00 00 00
-			13 14 44 12 00 00 00 00 00 00
-		];
+		/* 不声明 lut → OTP 波形，局刷 0x22=0xFF，与厂家一致 */
 	};
 };
