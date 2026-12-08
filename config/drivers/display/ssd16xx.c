@@ -936,6 +936,22 @@ static int ssd16xx_set_profile(const struct device *dev,
 		}
 	}
 
+#ifdef CONFIG_HW75_SSD16XX_RGB_DIAG
+	/* GDEY029T94/SSD1680：厂家 EPD_HW_Init 在 border(0x3C) 之后写
+	 * Display update control 1 (0x21)=0x00,0x80，而驱动默认不写此寄存器，
+	 * 导致 SSD1680 刷新序列不完整、面板不启动电泳刷新（诊断仍 2 闪）。
+	 * 补上以与厂家初始化序列对齐。仅 @C 启用此宏，A/B 不受影响。 */
+	{
+		const uint8_t upd_ctrl1[2] = { 0x00, 0x80 };
+
+		err = ssd16xx_write_cmd(dev, SSD16XX_CMD_UPDATE_CTRL1,
+					upd_ctrl1, sizeof(upd_ctrl1));
+		if (err < 0) {
+			return err;
+		}
+	}
+#endif
+
 	data->profile = type;
 
 	return 0;
