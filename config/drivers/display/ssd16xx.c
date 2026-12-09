@@ -1077,28 +1077,9 @@ static int ssd16xx_controller_init(const struct device *dev)
 		return err;
 	}
 
-#ifdef CONFIG_HW75_SSD16XX_RGB_DIAG
-	/* 【datasheet §9.1 步骤4】独立从 OTP 加载波形 LUT，先于写 RAM 与驱动。
-	 * 厂家精简版把载波形捆绑进最终 0xF7（载温度+载LUT+高电流驱动一次跑），
-	 * 在排线/升压裕量偏紧的板子上易出现模拟轨未稳或波形未载即驱动，表现为
-	 * BUSY 有响应、升压嘶嘶、border 黑框、像素不驱动（出厂图案残留）。
-	 * 此处按 §9.1 先单独 0x22=ENABLE_CLK|ENABLE_ANALOG|LOAD_TEMPERATURE|
-	 * LOAD_LUT(0xF0) + 0x20 触发载波形，等 BUSY 低确保 LUT 就绪，再写 RAM 驱动。
-	 * build-37 曾用 0xB0(不开模拟/升压)，实测内部温度传感器/OTP 载波形需模拟
-	 * 供电，0xB0 下 BUSY 死等(1闪、无嘶嘶声、黑框为上一版残留)，故补
-	 * ENABLE_ANALOG 成 0xF0。仅 @C（RGB_DIAG），A/B 仍走原捆绑路径，产物不变。 */
-	err = ssd16xx_activate(dev, SSD16XX_CTRL2_ENABLE_CLK |
-					    SSD16XX_CTRL2_ENABLE_ANALOG |
-					    SSD16XX_CTRL2_LOAD_TEMPERATURE |
-					    SSD16XX_CTRL2_LOAD_LUT);
-	if (err < 0) {
-		return err;
-	}
-	ssd16xx_busy_wait(dev);
-	if (data->bus_fault) {
-		return -EIO;
-	}
-#endif
+	/* build-40：撤掉 build-37~39 新增的独立 OTP 载波形步骤（0x22=0xF0+0x20），
+	 * 完全回到厂家 EPD_HW_Init 时序：0x18=0x80 之后直接写 RAM，载温度与载
+	 * LUT 捆绑在最终 0xF7 里一次完成。仅 @C 注释，A/B 行为与产物不变。 */
 
 	err = ssd16xx_clear_cntlr_mem(dev, SSD16XX_CMD_WRITE_RAM);
 	if (err < 0) {
@@ -1110,20 +1091,8 @@ static int ssd16xx_controller_init(const struct device *dev)
 		return err;
 	}
 
-#ifdef CONFIG_HW75_SSD16XX_RGB_DIAG
-	/* 【datasheet §9.1 步骤5】驱动前写 Booster Soft start (0x0C)，按标称
-	 * 相位强度/时长 {8B,9C,96,0F} 建立升压软启动，确保 VGH/VGL/VSH/VSL/VCOM
-	 * 在驱动阶段前稳定。仅 @C，A/B 不受影响。 */
-	{
-		const uint8_t softstart[4] = { 0x8B, 0x9C, 0x96, 0x0F };
-
-		err = ssd16xx_write_cmd(dev, SSD16XX_CMD_SOFTSTART, softstart,
-					sizeof(softstart));
-		if (err < 0) {
-			return err;
-		}
-	}
-#endif
+	/* build-40：不再显式写 0x0C 软启动（datasheet POR 即 8B/9C/96/0F，
+	 * 写入等于默认值），与厂家 EPD_HW_Init 保持一致的最小命令集。 */
 
 	err = ssd16xx_update_display(dev);
 #ifdef CONFIG_HW75_SSD16XX_RGB_DIAG
@@ -1138,17 +1107,9 @@ static int ssd16xx_controller_init(const struct device *dev)
 		k_msleep(400);
 		raw2 = gpio_pin_get(config->busy_gpio.port, config->busy_gpio.pin);
 		data->diag_refresh_busy = (raw1 == busy_active) || (raw2 == busy_active);
-
-		/* 【datasheet §9.1 步骤5】等待刷新完成（BUSY 回低），对齐厂家
-		 * EPD_Update 末尾的 READBUSY。此前驱动触发 0x20 后立即返回、不等待
-		 * 完成，无法区分“刷新跑完但像素没驱动”与“刷新中途卡死”。现等待：
-		 * 3 秒内 BUSY 回低 = 刷新完整跑完（diag_refresh_completed，7 闪）；
-		 * 超时熔断 = 刷新卡死（bus_fault，1 闪）。仅 @C。 */
-		ssd16xx_busy_wait(dev);
-		data->diag_refresh_completed = !data->bus_fault;
-		if (data->bus_fault) {
-			err = -EIO;
-		}
+		/* build-40：撤掉刷新后等待完成（厂家的 READBUSY 由上位机/调用方语义
+		 * 承担，此处不等待），回到 build-36 的“触发即返回”行为：
+		 * 刷新进忙 → 3 闪，刷新无动作 → 6/2 闪。仅 @C。 */
 	}
 #endif
 	if (err < 0) {
