@@ -143,7 +143,10 @@ static inline void ssd16xx_busy_wait(const struct device *dev)
 
 #ifdef CONFIG_HW75_SSD16XX_BUSY_TIMEOUT
 	struct ssd16xx_data *data = dev->data;
-	const int64_t deadline = k_uptime_get() + 3000;
+	/* GDEY029T94 手册电气特性：Full update time 典型 3s(25°C)。熔断阈值
+	 * 必须明显大于全刷耗时，否则刷新即将完成时误熔断(1闪)。取 2× 典型=6s，
+	 * 留温度/电压裕量。仅 @C（BUSY_TIMEOUT 仅 C 启用），A/B 无超时不受影响。 */
+	const int64_t deadline = k_uptime_get() + 6000;
 
 	/* 熔断已置位则立即返回，避免后续上千条命令每条都等 3 秒 */
 	if (data->bus_fault) {
