@@ -1079,10 +1079,13 @@ static int ssd16xx_controller_init(const struct device *dev)
 	 * 厂家精简版把载波形捆绑进最终 0xF7（载温度+载LUT+高电流驱动一次跑），
 	 * 在排线/升压裕量偏紧的板子上易出现模拟轨未稳或波形未载即驱动，表现为
 	 * BUSY 有响应、升压嘶嘶、border 黑框、像素不驱动（出厂图案残留）。
-	 * 此处按 §9.1 先单独 0x22=ENABLE_CLK|LOAD_TEMPERATURE|LOAD_LUT(0xB0)
-	 * + 0x20 触发载波形，等 BUSY 低确保 LUT 就绪，再写 RAM 驱动。
-	 * 仅 @C（RGB_DIAG），A/B 仍走原捆绑路径，产物不变。 */
+	 * 此处按 §9.1 先单独 0x22=ENABLE_CLK|ENABLE_ANALOG|LOAD_TEMPERATURE|
+	 * LOAD_LUT(0xF0) + 0x20 触发载波形，等 BUSY 低确保 LUT 就绪，再写 RAM 驱动。
+	 * build-37 曾用 0xB0(不开模拟/升压)，实测内部温度传感器/OTP 载波形需模拟
+	 * 供电，0xB0 下 BUSY 死等(1闪、无嘶嘶声、黑框为上一版残留)，故补
+	 * ENABLE_ANALOG 成 0xF0。仅 @C（RGB_DIAG），A/B 仍走原捆绑路径，产物不变。 */
 	err = ssd16xx_activate(dev, SSD16XX_CTRL2_ENABLE_CLK |
+					    SSD16XX_CTRL2_ENABLE_ANALOG |
 					    SSD16XX_CTRL2_LOAD_TEMPERATURE |
 					    SSD16XX_CTRL2_LOAD_LUT);
 	if (err < 0) {
