@@ -80,6 +80,8 @@ struct ssd16xx_data {
 	int diag_init_result;
 	bool diag_busy_floating;
 	bool diag_refresh_busy;
+	/* 全刷触发后等待 BUSY 回低（刷新完成）是否成功：true=刷新完整跑完 */
+	bool diag_refresh_completed;
 	/* 复位保持/释放窗口内 BUSY 是否曾为高：高=面板对复位有响应（已供电、活着） */
 	bool diag_reset_busy_high;
 #endif
@@ -1072,6 +1074,26 @@ static int ssd16xx_controller_init(const struct device *dev)
 		return err;
 	}
 
+#ifdef CONFIG_HW75_SSD16XX_RGB_DIAG
+	/* 【datasheet §9.1 步骤4】独立从 OTP 加载波形 LUT，先于写 RAM 与驱动。
+	 * 厂家精简版把载波形捆绑进最终 0xF7（载温度+载LUT+高电流驱动一次跑），
+	 * 在排线/升压裕量偏紧的板子上易出现模拟轨未稳或波形未载即驱动，表现为
+	 * BUSY 有响应、升压嘶嘶、border 黑框、像素不驱动（出厂图案残留）。
+	 * 此处按 §9.1 先单独 0x22=ENABLE_CLK|LOAD_TEMPERATURE|LOAD_LUT(0xB0)
+	 * + 0x20 触发载波形，等 BUSY 低确保 LUT 就绪，再写 RAM 驱动。
+	 * 仅 @C（RGB_DIAG），A/B 仍走原捆绑路径，产物不变。 */
+	err = ssd16xx_activate(dev, SSD16XX_CTRL2_ENABLE_CLK |
+					    SSD16XX_CTRL2_LOAD_TEMPERATURE |
+					    SSD16XX_CTRL2_LOAD_LUT);
+	if (err < 0) {
+		return err;
+	}
+	ssd16xx_busy_wait(dev);
+	if (data->bus_fault) {
+		return -EIO;
+	}
+#endif
+
 	err = ssd16xx_clear_cntlr_mem(dev, SSD16XX_CMD_WRITE_RAM);
 	if (err < 0) {
 		return err;
@@ -1081,6 +1103,21 @@ static int ssd16xx_controller_init(const struct device *dev)
 	if (err < 0) {
 		return err;
 	}
+
+#ifdef CONFIG_HW75_SSD16XX_RGB_DIAG
+	/* 【datasheet §9.1 步骤5】驱动前写 Booster Soft start (0x0C)，按标称
+	 * 相位强度/时长 {8B,9C,96,0F} 建立升压软启动，确保 VGH/VGL/VSH/VSL/VCOM
+	 * 在驱动阶段前稳定。仅 @C，A/B 不受影响。 */
+	{
+		const uint8_t softstart[4] = { 0x8B, 0x9C, 0x96, 0x0F };
+
+		err = ssd16xx_write_cmd(dev, SSD16XX_CMD_SOFTSTART, softstart,
+					sizeof(softstart));
+		if (err < 0) {
+			return err;
+		}
+	}
+#endif
 
 	err = ssd16xx_update_display(dev);
 #ifdef CONFIG_HW75_SSD16XX_RGB_DIAG
@@ -1095,6 +1132,17 @@ static int ssd16xx_controller_init(const struct device *dev)
 		k_msleep(400);
 		raw2 = gpio_pin_get(config->busy_gpio.port, config->busy_gpio.pin);
 		data->diag_refresh_busy = (raw1 == busy_active) || (raw2 == busy_active);
+
+		/* 【datasheet §9.1 步骤5】等待刷新完成（BUSY 回低），对齐厂家
+		 * EPD_Update 末尾的 READBUSY。此前驱动触发 0x20 后立即返回、不等待
+		 * 完成，无法区分“刷新跑完但像素没驱动”与“刷新中途卡死”。现等待：
+		 * 3 秒内 BUSY 回低 = 刷新完整跑完（diag_refresh_completed，7 闪）；
+		 * 超时熔断 = 刷新卡死（bus_fault，1 闪）。仅 @C。 */
+		ssd16xx_busy_wait(dev);
+		data->diag_refresh_completed = !data->bus_fault;
+		if (data->bus_fault) {
+			err = -EIO;
+		}
 	}
 #endif
 	if (err < 0) {
@@ -1339,6 +1387,7 @@ DT_FOREACH_STATUS_OKAY_VARGS(solomon_ssd1681, SSD16XX_DEFINE,
  *   4 闪 = controller_init 失败但非熔断（SPI/GPIO 错误）
  *   5 闪 = 复位前 BUSY 原始电平采样不一致（BUSY 悬空/排线接触不良）
  *   6 闪 = 复位期间 BUSY 曾为高（面板已供电、对复位有响应），但刷新无动作（SPI 命令路径/DC/CS 问题）
+ *   7 闪 = 刷新完整跑完（BUSY 已回低）但屏未变白（波形/电压/像素驱动问题：升压硬件或 LUT）
  * 诊断直接驱动 STATUS 灯，亮度固定，不受休眠/旋钮校准状态位影响。
  * 当前极性 ACTIVE_HIGH 下：1 闪即原始空闲=高，2/3/6 闪即原始空闲=低。
  * 若灯常红或常绿、始终没有“红闪 + 绿停顿”循环，说明诊断循环未运行。
@@ -1409,7 +1458,8 @@ static int ssd16xx_diag_init(const struct device *dev)
 	} else if (data->diag_init_result < 0) {
 		ssd16xx_diag_blinks = 4;
 	} else if (data->diag_refresh_busy) {
-		ssd16xx_diag_blinks = 3;
+		/* 7=刷新完整跑完(BUSY已回低)但屏未白；3=进忙但未确认完成 */
+		ssd16xx_diag_blinks = data->diag_refresh_completed ? 7 : 3;
 	} else if (data->diag_reset_busy_high) {
 		/* 面板对复位有响应（活着），但刷新无动作：SPI 命令路径/DC/CS 问题 */
 		ssd16xx_diag_blinks = 6;
