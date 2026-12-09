@@ -879,27 +879,6 @@ static int ssd16xx_set_profile(const struct device *dev,
 		}
 	}
 
-#ifdef CONFIG_HW75_SSD16XX_RGB_DIAG
-	/*
-	 * 补 datasheet 典型操作序列第 5 步的 0x0C Booster Soft Start（仅 @C）。
-	 * GDEY029T94 datasheet page 16 给出 4 字节 POR 默认值：Phase1=0x8B、
-	 * Phase2=0x9C、Phase3=0x96、Duration=0x0F。厂家 demo 不写 0x0C（沿用
-	 * 片内默认），此处显式写入同一组 POR 默认值，使初始化序列与 datasheet
-	 * 逐条对齐，且升压启动行为不变（写入值即默认值）。A/B 无 RGB_DIAG 宏，
-	 * 产物不受影响。
-	 */
-	{
-		const uint8_t ssd1680_softstart[] = {0x8B, 0x9C, 0x96, 0x0F};
-
-		err = ssd16xx_write_cmd(dev, SSD16XX_CMD_SOFTSTART,
-					ssd1680_softstart,
-					sizeof(ssd1680_softstart));
-		if (err < 0) {
-			return err;
-		}
-	}
-#endif
-
 	err = ssd16xx_load_lut(dev, p ? &p->lut : NULL);
 	if (err < 0) {
 		return err;

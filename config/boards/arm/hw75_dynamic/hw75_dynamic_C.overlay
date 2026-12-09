@@ -22,9 +22,12 @@
  *   - border-waveform：全刷 0x05、局刷 0x80（厂家 0x3C 同值）；
  *   - 删除 gdv/sdv/vcom/dummy-line/gate-line-width：厂家初始化不写这些
  *     SSD1608/1675A 专有寄存器，沿用 SSD1680 控制器默认；
- *   - softstart(0x0C)：DT 自定义值删除，改由 ssd16xx.c 在 RGB_DIAG 下显式
- *     写入 datasheet page 16 的 POR 默认值 {0x8B,0x9C,0x96,0x0F}（仅 @C），
- *     与 datasheet 典型序列第 5 步对齐，升压行为不变（值即默认）。
+ *   - softstart(0x0C)：不写。DT 自定义值已删除，ssd16xx.c 也不再显式写入，
+ *     与厂家 EPD_HW_Init 一致沿用片内 POR 默认。build-35 曾显式写入 datasheet
+ *     page16 标称默认值 {0x8B,0x9C,0x96,0x0F}，随后出现“BUSY 有响应(3闪)但
+ *     像素不驱动、出厂图案残留+边框黑圈”，怀疑该写入值与芯片实际默认不符
+ *     导致升压软启动异常、模拟驱动轨(VSH1/VSH2/VSL/VCOM)未建立，故移除此
+ *     写入回到厂家序列验证。仅 @C，A/B 产物不变。
  *
  * BUSY 极性：GPIO_ACTIVE_HIGH（忙=高、空闲=低），与厂家一致
  * （Epaper_READBUSY 等待 isEPD_W21_BUSY==0，注释 "=1 BUSY"）。
