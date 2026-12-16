@@ -62,11 +62,24 @@ jobs:
 
       - name: West build
         run: |
+          set -o pipefail
           west build -s zmk/app -b ${{ matrix.board }} -- \
             -DZMK_CONFIG=${GITHUB_WORKSPACE}/config \
-            -DKEYMAP_FILE=${GITHUB_WORKSPACE}/config/${{ matrix.keymap }}
+            -DKEYMAP_FILE=${GITHUB_WORKSPACE}/config/${{ matrix.keymap }} 2>&1 | tee build.log
         env:
           PROTOCOL_BUFFERS_PYTHON_IMPLEMENTATION: python
+
+      # 失败时把编译日志与配置/设备树快照上传，便于无鉴权下载排查
+      - name: Upload build log on failure
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: buildlog-${{ strategy.job-index }}
+          path: |
+            build.log
+            build/zephyr/.config
+            build/zephyr/zephyr.dts
+          if-no-files-found: warn
 
       - name: Rename artifacts
         run: |
