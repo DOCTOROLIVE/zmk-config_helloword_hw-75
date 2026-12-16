@@ -34,6 +34,14 @@
 #include <zephyr/drivers/led_strip_remap.h>
 #endif
 
+#include <zephyr/devicetree.h>
+
+/*
+ * 整个驱动以“设备树中是否存在 zmk,epd-uc8151 节点”为编译条件：
+ * A/B 版本没有该节点，本文件编译为空，产物完全不受影响。
+ */
+#if DT_HAS_COMPAT_STATUS_OKAY(zmk_epd_uc8151)
+
 LOG_MODULE_REGISTER(epd_uc8151);
 
 #define UC8151_LUT_LEN		56
@@ -684,3 +692,5 @@ SYS_INIT(uc8151_diag_init, APPLICATION, 91);
 			      CONFIG_DISPLAY_INIT_PRIORITY, &uc8151_api);
 
 DT_INST_FOREACH_STATUS_OKAY(UC8151_INIT)
+
+#endif /* DT_HAS_COMPAT_STATUS_OKAY(zmk_epd_uc8151) */

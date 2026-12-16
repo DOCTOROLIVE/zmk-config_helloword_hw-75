@@ -1,17 +1,26 @@
 # UC8151 电子纸驱动配置
 # Copyright (c) 2023 XiNGRZ
 # SPDX-License-Identifier: MIT
+#
+# 说明：
+# 1) 驱动的编译与否由设备树中是否存在 zmk,epd-uc8151 节点决定（见 CMakeLists
+#    与 epd_uc8151.c 内的 DT_HAS_COMPAT_STATUS_OKAY 守卫），因此这里只需要
+#    提供开关项，不再用 depends on DT_HAS_XXX_ENABLED 这种在本仓库所用
+#    Zephyr 版本上不可靠的依赖写法（会导致 default 失效、静默漏编，
+#    进而在链接期报未定义引用）。
+# 2) 同目录 Kconfig.sw_rotate 使用的是 $(dt_compat_enabled,...) 写法，
+#    此处保留该写法用于 select SPI 的判断。
+
+DT_COMPAT_ZMK_EPD_UC8151 := zmk,epd-uc8151
 
 config HW75_EPD_UC8151
 	bool "UC8151 compatible e-paper driver"
-	default y
-	depends on DT_HAS_ZMK_EPD_UC8151_ENABLED
+	default $(dt_compat_enabled,$(DT_COMPAT_ZMK_EPD_UC8151))
 	select SPI
 	help
 	  C 屏（SE0290NQP35）使用的 UC8151 系列电子纸控制器驱动。
-	  仅当设备树中存在 zmk,epd-uc8151 节点时才会编译，A/B 版本不受影响。
-
-if HW75_EPD_UC8151
+	  仅当设备树中存在 zmk,epd-uc8151 节点时才会产生代码，
+	  A/B 版本不受影响。
 
 config HW75_EPD_UC8151_DIAG
 	bool "Report e-paper power-on result via STATUS RGB LED (debug only)"
@@ -19,7 +28,6 @@ config HW75_EPD_UC8151_DIAG
 	help
 	  无串口条件下用 STATUS 指示灯闪烁编码报告上电全刷结果：
 	  1 闪 = BUSY 等待超时（面板未响应/升压异常）；
+	  2 闪 = SPI/GPIO 初始化失败；
 	  3 闪 = 全刷完成（正常，屏幕应为全白）。
 	  仅 C 屏调试使用，默认关闭。
-
-endif # HW75_EPD_UC8151
