@@ -235,20 +235,22 @@ static int uc8151_reset(const struct device *dev)
 	const struct uc8151_config *config = dev->config;
 	int err;
 
-	/* 厂家时序：高 10ms -> 低 100ms -> 高 100ms（RESET 为 ACTIVE_LOW） */
-	err = gpio_pin_set_dt(&config->reset_gpio, 1);
+	/* 厂家时序（物理电平）：高 10ms -> 低 100ms(复位有效) -> 高 100ms(释放)。
+	 * RESET 为 ACTIVE_LOW：逻辑 0=物理高(释放)、逻辑 1=物理低(复位有效)，
+	 * 故逻辑序列为 0 -> 1 -> 0，结束时必须停在释放态(物理高)。 */
+	err = gpio_pin_set_dt(&config->reset_gpio, 0);
 	if (err < 0) {
 		return err;
 	}
 	k_msleep(10);
 
-	err = gpio_pin_set_dt(&config->reset_gpio, 0);
+	err = gpio_pin_set_dt(&config->reset_gpio, 1);
 	if (err < 0) {
 		return err;
 	}
 	k_msleep(100);
 
-	err = gpio_pin_set_dt(&config->reset_gpio, 1);
+	err = gpio_pin_set_dt(&config->reset_gpio, 0);
 	if (err < 0) {
 		return err;
 	}
