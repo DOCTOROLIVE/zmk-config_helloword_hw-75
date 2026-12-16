@@ -3,3 +3,4 @@
 
 rsource "Kconfig.ssd16xx"
 rsource "Kconfig.sw_rotate"
+rsource "Kconfig.epd_uc8151"

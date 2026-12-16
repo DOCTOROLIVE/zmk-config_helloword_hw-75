@@ -4,75 +4,36 @@
  */
 
 /*
- * GoodDisplay GDEY029T94 (128x296) 专用墨水屏配置。
+ * C 屏更换为 SE0290NQP35-MNG-A0（128 x 296，UC8151 系列控制器）
  *
- * 【根因修正】厂家资料确认本屏驱动 IC 为 SSD1680，而非此前误认的
- * HINK-E029A01 / SSD1608。之前按 SSD1608 配置：compatible 用 ssd1675a
- * （GEN1 quirks）+ 30 字节自定义 LUT(0x32) + softstart/VCOM/dummy-line
- * 等 SSD1608 专有寄存器，导致全刷命令合成为 0xC7；而 SSD1680 实际需要
- * 0xF7（OTP 波形 + 温度 + GEN2 DISPLAY）。刷新序列错误 → 面板不启动
- * 电泳刷新 → BUSY 不拉高、屏不闪白（STATUS 灯诊断 2 闪）。
+ * 依据：墨水屏_HW/ink.txt（厂家示例代码）与
+ *      墨水屏_HW/SE0290NQP35-MNG-A0_SPEC_V0.1_20250703(1).pdf
  *
- * 现改用驱动原生 solomon,ssd1680（GEN2 quirks）+ 片内 OTP 波形路径，
- * 与厂家 STM32 示例 Display_EPD_W21.c 逐条对齐：
- *   - 不写自定义 LUT（无 lut 属性）→ 驱动 load_lut 走 OTP 分支；
- *   - tssv=0x80 → 驱动写温度传感器 0x18=0x80（厂家 EPD_HW_Init 同值），
- *     并使能 LOAD_TEMPERATURE：全刷 0x22 合成 0xF7、局刷 0xFF，
- *     与厂家 EPD_Update() / EPD_Part_Update() 完全一致；
- *   - border-waveform：全刷 0x05、局刷 0x80（厂家 0x3C 同值）；
- *   - 删除 gdv/sdv/vcom/dummy-line/gate-line-width：厂家初始化不写这些
- *     SSD1608/1675A 专有寄存器，沿用 SSD1680 控制器默认；
- *   - softstart(0x0C)：DT 自定义值仍删除（不在 DT 声明）。build-37 起改由
- *     ssd16xx.c 在 RGB_DIAG 下按 datasheet §9.1 稳健流程显式写入标称默认值
- *     {0x8B,0x9C,0x96,0x0F}，并新增“独立 OTP 载波形(0xB0+0x20+等BUSY)”与
- *     “全刷后等待 BUSY 回低(刷新完成)”。此前 build-35/36 沿用厂家精简版
- *     （载波形捆绑进 0xF7、不等待完成），出现“BUSY 有响应(3闪)但像素不驱动、
- *     出厂图案残留+边框黑圈+升压嘶嘶”，疑为模拟轨未稳/波形未载即驱动。
- *     §9.1 把载波形与高电流驱动分离、驱动前设软启动、驱动后等完成，是固件侧
- *     与厂家精简版唯一未试过的实质差异。仅 @C，A/B 产物不变。
+ * 与原 GDEY029T94（SSD1680）的本质差异：
+ *   - 控制器不同：UC8151 系列，无 RAM 窗口寻址，整帧 0x13 传输 4736 字节；
+ *   - 波形来源不同：不是片内 OTP，而是每帧刷新前显式上传 0x20~0x24
+ *     共 5 组、每组 56 字节的 LUT（GC 全刷 / DU 局刷各一套）；
+ *   - BUSY 极性相反：本屏忙=低电平（厂家 while(BUSY==0) 表示忙），
+ *     故 busy-gpios 配为 GPIO_ACTIVE_LOW；
+ *   - 刷新命令为 0x17 + 0xA5（原 SSD1680 为 0x22 + 0x20）；
+ *   - 数据 1=白、0=黑，行优先：每行 128 像素 16 字节，共 296 行。
  *
- * BUSY 极性：GPIO_ACTIVE_HIGH（忙=高、空闲=低），与厂家一致
- * （Epaper_READBUSY 等待 isEPD_W21_BUSY==0，注释 "=1 BUSY"）。
- * 复位时序：厂家为低 10ms + 高 10ms；本驱动 RGB_DIAG 下用 200ms 窗口
- * 密集采样（更长，安全），A/B 走原 SSD16XX_RESET_DELAY，产物不变。
- *
- * 几何 width=296 / height=128 不变（ssd1680 quirks max 296x176 容纳得下），
- * 与 base dts 及 eink-sw-rotate 包装一致。SPI 保留 1MHz 提升排线裕量。
- *
+ * 引脚与 A/B 完全一致（spi2 + CS PA4 + DC PC0 + BUSY PC1 + RST PC2，
+ * 均由 base dts 定义），这里只覆盖与控制器相关的属性。
  * 本文件仅作用于 @C 目标，A/B 版本固件不受影响。
  */
 
 &ssd16xx {
-	/* 关键修正：驱动 IC 实为 SSD1680，改用原生 GEN2 quirks */
-	compatible = "solomon,ssd1680";
+	/* 换用 UC8151 驱动（节点名沿用 ssd16xx，eink-sw-rotate 包装无需改动） */
+	compatible = "zmk,epd-uc8151";
 
-	/* BUSY 忙=高、空闲=低（GPIO_ACTIVE_HIGH），与厂家 GDEY029T94 一致 */
-	busy-gpios = <&gpioc 1 GPIO_ACTIVE_HIGH>;
+	/* 本屏 BUSY 忙电平为低 */
+	busy-gpios = <&gpioc 1 GPIO_ACTIVE_LOW>;
 
-	/* SPI 1MHz：提升排线信号完整性裕量（仅 @C） */
-	spi-max-frequency = <1000000>;
+	/* 2MHz：厂家示例为软件 SPI，2MHz 兼顾排线裕量与刷新耗时 */
+	spi-max-frequency = <2000000>;
 
-	/* 内置温度传感器选择 0x18=0x80：启用 OTP 波形加载 + LOAD_TEMPERATURE，
-	 * 使全刷 0x22=0xF7、局刷 0xFF，与厂家实测一致 */
-	tssv = <0x80>;
-
-	full {
-		/* 删除 SSD1608/1675A 专有电压/时序寄存器，厂家 SSD1680 初始化不写 */
-		/delete-property/ gdv;
-		/delete-property/ sdv;
-		/delete-property/ dummy-line;
-		/delete-property/ gate-line-width;
-
-		/* 全刷 border waveform = 0x05（厂家 EPD_HW_Init 0x3C 同值） */
-		border-waveform = <0x05>;
-
-		/* 不声明 lut → 驱动走片内 OTP 波形（load_lut=true），全刷 0xF7 */
-	};
-
-	partial {
-		/* 局刷 border waveform = 0x80（厂家 EPD_Dis_Part 0x3C 同值） */
-		border-waveform = <0x80>;
-
-		/* 不声明 lut → OTP 波形，局刷 0x22=0xFF，与厂家一致 */
-	};
+	/* 旧的 SSD1680 刷新 profile（gdv/sdv/border/LUT 等）不再适用 */
+	/delete-node/ full;
+	/delete-node/ partial;
 };

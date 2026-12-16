@@ -1,0 +1,30 @@
+# UC8151 / IL03xx 系列电子纸控制器（C 屏 SE0290NQP35 使用）
+# Copyright (c) 2023 XiNGRZ
+# SPDX-License-Identifier: MIT
+
+description: UC8151 compatible EPD display controller (128x296, 4-wire SPI)
+
+compatible: "zmk,epd-uc8151"
+
+include: [spi-device.yaml, display-controller.yaml]
+
+properties:
+  reset-gpios:
+    type: phandle-array
+    required: true
+    description: |
+      RESET pin（低电平复位）。若直接连接 MCU，应配置为 active low。
+
+  dc-gpios:
+    type: phandle-array
+    required: true
+    description: |
+      D/C pin（低电平=命令，高电平=数据）。
+      若直接连接 MCU，应配置为 active low。
+
+  busy-gpios:
+    type: phandle-array
+    required: true
+    description: |
+      BUSY pin。本屏忙状态为低电平（厂家示例 while(BUSY==0) 表示忙），
+      因此应配置为 active low。
