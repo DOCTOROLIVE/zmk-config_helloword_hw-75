@@ -61,6 +61,7 @@ jobs:
           git config --global --add safe.directory $PWD
 
       - name: West build
+        shell: bash
         run: |
           set -o pipefail
           west build -s zmk/app -b ${{ matrix.board }} -- \
@@ -68,6 +69,23 @@ jobs:
             -DKEYMAP_FILE=${GITHUB_WORKSPACE}/config/${{ matrix.keymap }} 2>&1 | tee build.log
         env:
           PROTOCOL_BUFFERS_PYTHON_IMPLEMENTATION: python
+
+      # 失败时把错误行输出为 GitHub annotation（可经 check-runs API 无鉴权读取），
+      # 并打印日志尾部，便于定位 @C 编译失败原因。
+      - name: Report build errors
+        if: failure()
+        shell: bash
+        run: |
+          if [ -f build.log ]; then
+            echo "===== build.log tail ====="
+            tail -n 150 build.log
+            echo "===== error annotations ====="
+            grep -nE "error:|undefined reference|multiple definition|overflowed|FAILED:|CMake Error|devicetree error|ERROR:" build.log | head -n 50 | while IFS= read -r line; do
+              echo "::error title=build-error::${line}"
+            done
+          else
+            echo "::error title=build-error::build.log not found"
+          fi
 
       # 失败时把编译日志与配置/设备树快照上传，便于无鉴权下载排查
       - name: Upload build log on failure
