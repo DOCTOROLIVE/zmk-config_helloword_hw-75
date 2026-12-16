@@ -554,18 +554,38 @@ static int uc8151_init(const struct device *dev)
 	struct uc8151_data *data = dev->data;
 	int err;
 
-	if (!spi_is_ready_dt(&config->bus)) {
+	if (!spi_is_ready(&config->bus)) {
 		LOG_ERR("SPI 总线未就绪");
 		data->init_result = -ENODEV;
 		return -ENODEV;
 	}
 
-	if (!gpio_is_ready_dt(&config->dc_gpio) ||
-	    !gpio_is_ready_dt(&config->busy_gpio) ||
-	    !gpio_is_ready_dt(&config->reset_gpio)) {
-		LOG_ERR("GPIO 未就绪");
+	if (!device_is_ready(config->reset_gpio.port) ||
+	    !device_is_ready(config->dc_gpio.port) ||
+	    !device_is_ready(config->busy_gpio.port)) {
+		LOG_ERR("GPIO 设备未就绪");
 		data->init_result = -ENODEV;
 		return -ENODEV;
+	}
+
+	/* 与 ssd16xx 一致：显式配置引脚方向。RESET/DC 为 ACTIVE_LOW，
+	 * GPIO_OUTPUT_INACTIVE = 物理高电平（复位释放 / 数据态空闲）；BUSY 为输入。 */
+	err = gpio_pin_configure_dt(&config->reset_gpio, GPIO_OUTPUT_INACTIVE);
+	if (err < 0) {
+		data->init_result = err;
+		return err;
+	}
+
+	err = gpio_pin_configure_dt(&config->dc_gpio, GPIO_OUTPUT_INACTIVE);
+	if (err < 0) {
+		data->init_result = err;
+		return err;
+	}
+
+	err = gpio_pin_configure_dt(&config->busy_gpio, GPIO_INPUT);
+	if (err < 0) {
+		data->init_result = err;
+		return err;
 	}
 
 	data->blanking = false;
