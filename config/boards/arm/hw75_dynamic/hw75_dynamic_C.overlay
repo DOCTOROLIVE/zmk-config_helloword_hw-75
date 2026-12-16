@@ -33,7 +33,8 @@
 	/* 2MHz：厂家示例为软件 SPI，2MHz 兼顾排线裕量与刷新耗时 */
 	spi-max-frequency = <2000000>;
 
-	/* 旧的 SSD1680 刷新 profile（gdv/sdv/border/LUT 等）不再适用 */
+	/* 旧的 SSD1680 刷新 profile（gdv/sdv/border/LUT 等）不再适用。
+	 * 注意：base dts 中只定义了 full 子节点，没有 partial，
+	 * 因此这里只能删除 full，删除不存在的节点会让 dtc 直接报错。 */
 	/delete-node/ full;
-	/delete-node/ partial;
 };

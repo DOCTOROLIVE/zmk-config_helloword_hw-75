@@ -639,15 +639,12 @@ static void uc8151_diag_work_fn(struct k_work *work)
 	k_work_reschedule(&uc8151_diag_work, K_MSEC(1000));
 }
 
-static int uc8151_diag_init(void)
+static int uc8151_diag_init(const struct device *dev)
 {
-	const struct device *dev = DEVICE_DT_GET_ANY(zmk_epd_uc8151);
+	ARG_UNUSED(dev);
 
-	if (dev == NULL || dev->data == NULL) {
-		return 0;
-	}
-
-	const struct uc8151_data *data = dev->data;
+	const struct device *eink = DEVICE_DT_GET(DT_DRV_INST(0));
+	struct uc8151_data *data = eink->data;
 
 	if (data->init_result == -EIO) {
 		uc8151_diag_blinks = 1; /* BUSY 等待超时 */
