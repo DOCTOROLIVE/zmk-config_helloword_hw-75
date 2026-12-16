@@ -403,6 +403,22 @@ static void uc8151_fill(struct uc8151_data *data, uint16_t width, uint16_t heigh
 	memset(data->fb, value, (size_t)width * (height / 8));
 }
 
+/*
+ * 刷图前置全白：把帧缓存清成全白(0xFF)并做一次 GC 全刷。
+ * 用于“每次上位机刷图前先刷全白、再刷目标图”的逻辑。
+ * 注意：本函数会覆盖帧缓存——
+ *   全刷路径：随后的 display_write 会重新写入整帧目标图；
+ *   局刷路径：随后只写入目标区域，其余像素保持全白。
+ */
+static int uc8151_white_prepass(const struct device *dev)
+{
+	const struct uc8151_config *config = dev->config;
+	struct uc8151_data *data = dev->data;
+
+	uc8151_fill(data, config->width, config->height, 0xFF);
+	return uc8151_refresh(dev, true);
+}
+
 /* ---------------- display API ---------------- */
 
 static int uc8151_blanking_on(const struct device *dev)
@@ -410,7 +426,9 @@ static int uc8151_blanking_on(const struct device *dev)
 	struct uc8151_data *data = dev->data;
 
 	data->blanking = true;
-	return 0;
+
+	/* 全刷路径：上位机刷图前先刷一帧全白，目标图在 blanking_off 时刷新 */
+	return uc8151_white_prepass(dev);
 }
 
 static int uc8151_blanking_off(const struct device *dev)
@@ -449,6 +467,15 @@ static int uc8151_write(const struct device *dev, const uint16_t x, const uint16
 	    (y + desc->height) > config->height) {
 		LOG_ERR("写入区域越界");
 		return -EINVAL;
+	}
+
+	if (!data->blanking) {
+		/* 局刷路径：上位机刷图前先刷一帧全白，再 DU 刷目标区域。
+		 * 全刷路径的前置全白已在 blanking_on 中完成，这里不重复。 */
+		err = uc8151_white_prepass(dev);
+		if (err < 0) {
+			return err;
+		}
 	}
 
 	/*
