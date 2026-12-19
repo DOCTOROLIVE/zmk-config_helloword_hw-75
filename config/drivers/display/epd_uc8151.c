@@ -630,7 +630,8 @@ static int uc8151_init(const struct device *dev)
 	data->lut_flag = 0;
 	data->first_refresh_done = false;
 
-	/* 上电：复位 -> 初始化 -> 全白全刷，保证开机即白屏 */
+	/* 上电：复位 -> 初始化。不触发刷新，保留屏上原有图案（墨水屏断电保图）；
+	 * 首帧刷新留给首次上位机刷图（厂家要求初始化后第一张必须 GC 全刷）。 */
 	err = uc8151_reset(dev);
 	if (err < 0) {
 		data->init_result = err;
@@ -643,17 +644,8 @@ static int uc8151_init(const struct device *dev)
 		return err;
 	}
 
-	uc8151_fill(data, config->width, config->height, 0xFF);
-
-	err = uc8151_refresh(dev, true);
-	if (err < 0) {
-		LOG_ERR("上电全白刷新失败：%d", err);
-		data->init_result = err;
-		return err;
-	}
-
 	data->init_result = 0;
-	LOG_INF("uc8151 初始化完成，上电全白");
+	LOG_INF("uc8151 初始化完成（不刷新，保留原有显示）");
 
 	return 0;
 }
