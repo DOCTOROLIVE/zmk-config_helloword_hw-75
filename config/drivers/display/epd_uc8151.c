@@ -30,10 +30,6 @@
 #include <zephyr/init.h>
 #include <zephyr/logging/log.h>
 
-#ifdef CONFIG_HW75_EPD_UC8151_DIAG
-#include <zephyr/drivers/led_strip_remap.h>
-#endif
-
 #include <zephyr/devicetree.h>
 
 /*
@@ -166,7 +162,7 @@ struct uc8151_data {
 	uint8_t lut_flag;	/* 0/1：交替使用 R22/R23 抑制残影（与厂家一致） */
 	bool first_refresh_done;/* false 时首帧用 0xB7（上电首刷） */
 	bool blanking;
-	int init_result;	/* 上电初始化结果，供 STATUS 灯诊断使用 */
+	int init_result;	/* 上电初始化结果（仅记录状态；STATUS 诊断闪烁已移除） */
 };
 
 /* ---------------- 底层 SPI 读写 ---------------- */
@@ -403,6 +399,15 @@ static void uc8151_fill(struct uc8151_data *data, uint16_t width, uint16_t heigh
 	memset(data->fb, value, (size_t)width * (height / 8));
 }
 
+/* 字节位序反转（MSB<->LSB）：图像 180° 旋转时用于翻转 source 轴位序 */
+static inline uint8_t uc8151_bitreverse8(uint8_t v)
+{
+	v = (uint8_t)(((v & 0xF0U) >> 4) | ((v & 0x0FU) << 4));
+	v = (uint8_t)(((v & 0xCCU) >> 2) | ((v & 0x33U) << 2));
+	v = (uint8_t)(((v & 0xAAU) >> 1) | ((v & 0x55U) << 1));
+	return v;
+}
+
 /*
  * 刷图前置全白：把帧缓存清成全白(0xFF)并做一次 GC 全刷。
  * 用于“每次上位机刷图前先刷全白、再刷目标图”的逻辑。
@@ -484,14 +489,18 @@ static int uc8151_write(const struct device *dev, const uint16_t x, const uint16
 	 * 而本面板数据流为“行优先”：
 	 *   index = line * bpl + byte
 	 * 此处做一次转置写入内部帧缓存。
+	 *
+	 * 方向修正：实测显示相对上位机原图旋转了 180°，故转置时按面板中心做
+	 * 全局 180° 旋转——gate 轴反相(width-1-line)、source 轴字节列反相
+	 * (bpl-1-byte)并对每字节位序反转。按面板绝对坐标反相，整帧/局刷均正确。
 	 */
 	for (uint16_t b = 0; b < cols; b++) {
 		for (uint16_t i = 0; i < desc->width; i++) {
-			const uint16_t line = x + i;
-			const uint16_t byte = (y / 8U) + b;
+			const uint16_t line = (config->width - 1) - (x + i);
+			const uint16_t byte = (bpl - 1) - ((y / 8U) + b);
 
 			data->fb[(size_t)line * bpl + byte] =
-				src[i + (size_t)desc->width * b];
+				uc8151_bitreverse8(src[i + (size_t)desc->width * b]);
 		}
 	}
 
@@ -648,76 +657,6 @@ static int uc8151_init(const struct device *dev)
 
 	return 0;
 }
-
-#ifdef CONFIG_HW75_EPD_UC8151_DIAG
-/*
- * 无串口诊断：STATUS 指示灯闪烁编码
- *   1 闪 = BUSY 等待超时（面板无响应/升压异常）
- *   2 闪 = SPI/GPIO 初始化失败
- *   3 闪 = 全刷完成（正常，屏幕应为全白）
- */
-static int uc8151_diag_blinks = 3;
-static int uc8151_diag_step;
-
-static const struct device *uc8151_diag_strip =
-	DEVICE_DT_GET(DT_CHOSEN(zmk_underglow));
-
-static void uc8151_diag_work_fn(struct k_work *work);
-static K_WORK_DELAYABLE_DEFINE(uc8151_diag_work, uc8151_diag_work_fn);
-
-static void uc8151_diag_work_fn(struct k_work *work)
-{
-	ARG_UNUSED(work);
-
-	const int cycle = 2 * uc8151_diag_blinks + 2;
-	const int pos = uc8151_diag_step % cycle;
-	struct led_rgb color = {0};
-	bool lit = false;
-
-	if (pos < 2 * uc8151_diag_blinks) {
-		if ((pos % 2) == 0) {
-			color.r = 48;
-			lit = true;
-		}
-	} else {
-		color.g = 48;
-		lit = true;
-	}
-
-	unsigned int key = irq_lock();
-	if (lit) {
-		led_strip_remap_set(uc8151_diag_strip, "STATUS", &color);
-	} else {
-		led_strip_remap_clear(uc8151_diag_strip, "STATUS");
-	}
-	irq_unlock(key);
-
-	uc8151_diag_step++;
-	k_work_reschedule(&uc8151_diag_work, K_MSEC(1000));
-}
-
-static int uc8151_diag_init(const struct device *dev)
-{
-	ARG_UNUSED(dev);
-
-	const struct device *eink = DEVICE_DT_GET(DT_DRV_INST(0));
-	struct uc8151_data *data = eink->data;
-
-	if (data->init_result == -EIO) {
-		uc8151_diag_blinks = 1; /* BUSY 等待超时 */
-	} else if (data->init_result < 0) {
-		uc8151_diag_blinks = 2; /* SPI/GPIO 初始化失败 */
-	} else {
-		uc8151_diag_blinks = 3; /* 全刷完成 */
-	}
-
-	k_work_reschedule(&uc8151_diag_work, K_MSEC(500));
-	return 0;
-}
-
-/* 在 indicator_init（APPLICATION，默认 90）之后启动 */
-SYS_INIT(uc8151_diag_init, APPLICATION, 91);
-#endif /* CONFIG_HW75_EPD_UC8151_DIAG */
 
 #define UC8151_INIT(n)                                                              \
 	static uint8_t uc8151_fb_##n[UC8151_FB_SIZE(n)];                            \
